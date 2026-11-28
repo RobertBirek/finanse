@@ -98,6 +98,32 @@ async def direct_obligation(
     return record
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_annual_conditional_obligation_cannot_have_null_month(db_session) -> None:
+    owner = uuid.uuid4()
+    primary, fallback = await accounts_for(db_session, owner)
+    async with db_session.begin_nested() as savepoint:
+        db_session.add(
+            ConditionalRecurringObligation(
+                user_id=owner,
+                name="Synthetic annual",
+                condition_key="test",
+                cadence="annual",
+                due_month=None,
+                due_day=15,
+                primary_account_id=primary,
+                primary_amount_minor=2000,
+                primary_currency="EUR",
+                fallback_account_id=fallback,
+                fallback_currency="PLN",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await db_session.flush()
+        await savepoint.rollback()
+
+
 def payload(
     primary_account_id: uuid.UUID, fallback_account_id: uuid.UUID, **overrides: object
 ) -> dict:

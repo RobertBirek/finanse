@@ -15,6 +15,25 @@ def revision():
     return module
 
 
+def test_annual_constraint_explicitly_rejects_null_month(monkeypatch) -> None:
+    migration = revision()
+    constraints = {}
+
+    class Recorder:
+        def add_column(self, *args, **kwargs):
+            pass
+
+        def drop_constraint(self, *args, **kwargs):
+            pass
+
+        def create_check_constraint(self, name, table, condition):
+            constraints[name] = condition
+
+    monkeypatch.setattr(migration, "op", Recorder())
+    migration.upgrade()
+    assert "due_month IS NOT NULL" in constraints["ck_scheduled_finance_item_due_month"]
+
+
 def test_populated_annual_schedule_downgrade_refuses_before_schema_changes(monkeypatch) -> None:
     migration = revision()
     queries: list[str] = []

@@ -25,7 +25,7 @@ def upgrade() -> None:
         "ck_scheduled_finance_item_due_month",
         "scheduled_finance_items",
         "(cadence = 'monthly' AND due_month IS NULL) "
-        "OR (cadence = 'annual' AND due_month BETWEEN 1 AND 12)",
+        "OR (cadence = 'annual' AND due_month IS NOT NULL AND due_month BETWEEN 1 AND 12)",
     )
 
 

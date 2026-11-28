@@ -180,7 +180,7 @@ class ConditionalRecurringObligation(Base):
         ),
         CheckConstraint(
             "(cadence = 'monthly' AND due_month IS NULL) "
-            "OR (cadence = 'annual' AND due_month BETWEEN 1 AND 12)",
+            "OR (cadence = 'annual' AND due_month IS NOT NULL AND due_month BETWEEN 1 AND 12)",
             name="ck_conditional_obligation_due_month",
         ),
         CheckConstraint("due_day BETWEEN 1 AND 28", name="ck_conditional_obligation_due_day"),

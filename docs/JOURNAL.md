@@ -4,6 +4,15 @@ Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
 ## 2026-11-28 — Weryfikacja propozycji cyklicznych
 
+- Przegląd odzyskiwania: poprzednia aplikacja nie jest bezpiecznym celem
+  app-only rollback po zapisaniu rocznych pozycji; nie cofać schematu ani
+  nie odtwarzać starego snapshotu produkcyjnego bez osobnej decyzji i
+  analizy utraty nowszych zapisów. Zgodny pakiet rollbacku, dowód odtworzenia
+  dokładnej kopii i próba ze stanem rocznym/warunkowym pozostają do ustalenia.
+- W dwóch niewdrożonych migracjach doprecyzowano CHECK: roczna kadencja
+  wymaga jawnie niepustego miesiąca (SQL CHECK dopuszcza UNKNOWN dla NULL).
+  Dodano regresję offline; 46 testów jednostkowych i Ruff przeszło. Migracje
+  wymagają ponownej kontroli w CI na syntetycznym PostgreSQL.
 - Po przeglądzie migracji dodano własność rachunków w kluczach obcych,
   ochronę zmiany waluty i statusu kont powiązanych z deklaracjami oraz
   blokady współbieżnych zapisów. Detektor zachowuje niepewność duplikatów,
