@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-11-29 — Timestampy deklaracji warunkowych
+
+- Addytywna migracja `d4e5f6a7b8c9` po `c3d4e5f6a7b8` dodaje `created_at`
+  i `updated_at` zgodne z `Base`; testy sprawdzają graf Alembic i DDL.
+- Lokalnie wykonano testy bez bazy oraz statyczne kontrole. Próba realnego
+  PostgreSQL nie została uruchomiona bez oficjalnego permitu CI; pozostaje
+  wymagana w CI. Bez migracji, wydania lub wdrożenia.
+
 ## 2026-11-29 — Kandydat zgodności po migracji harmonogramów
 
 - CI `46251670884` wykryło brak syntetycznego użytkownika dla zapisu audytu.

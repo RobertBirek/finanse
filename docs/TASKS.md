@@ -5,7 +5,9 @@ Backlog zadań ze statusami.
 ## Powrót po migracji harmonogramów
 
 - [x] Przygotować izolowany kod zgodności i testy offline.
-- [ ] Sprawdzić syntetyczny PostgreSQL, dokładne obrazy i odtworzenie.
+- [ ] Sprawdzić syntetyczny PostgreSQL przez oficjalny permit-guard (migracja
+  `c3d4e5f6a7b8` → rekord → `d4e5f6a7b8c9`, ORM/prognoza i odmowa downgrade),
+  dokładne obrazy i odtworzenie.
 - [ ] Po osobnym odbiorze uzgodnić zakres wydania i zgodny cel powrotu.
 
 - [x] Pokazać kurs NBP i jego datę w formularzu EUR/USD na dev.

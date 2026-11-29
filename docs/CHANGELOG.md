@@ -9,6 +9,13 @@ Wszystkie istotne zmiany w projekcie.
 - Osobny kandydat powrotu na schemat po migracji harmonogramów rocznych
   i warunkowych, bez prawa do ich edycji i bez fikcyjnej prognozy.
 
+### Fixed
+
+- Addytywna migracja `d4e5f6a7b8c9` dodaje odziedziczone z `Base`
+  timestampy deklaracji warunkowych; testy kontrolują liniowy graf i DDL.
+- Próba realnego PostgreSQL wymaga oficjalnego permitu CI; nie została
+  wykonana lokalnie.
+
 ## [Nie wydano] — 2026-11-27 — Kredyty i pożyczki
 
 ### Added

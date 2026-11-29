@@ -7,9 +7,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.finance.schemas import ScheduledFinanceItemCreate, ScheduledFinanceItemUpdate
+from tests import migration_fixtures
+from tests.database_safety import verify_sqlalchemy
+
+owned_migration_database = migration_fixtures.owned_migration_database
 
 
 def _migration(revision: str):
@@ -118,6 +126,154 @@ def test_candidate_recurring_migrations_are_present_in_their_original_chain() ->
     assert annual.down_revision == "a6b7c8d9e0f1"
     assert conditional.revision == "c3d4e5f6a7b8"
     assert conditional.down_revision == annual.revision
+
+
+def test_conditional_obligation_timestamp_migration_is_the_only_alembic_head(monkeypatch) -> None:
+    """Fails if the compatibility schema omits Base timestamps or forks Alembic."""
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "migrations"))
+    scripts = ScriptDirectory.from_config(config)
+
+    assert scripts.get_heads() == ["d4e5f6a7b8c9"]
+    timestamps = _migration("d4e5f6a7b8c9_conditional_obligation_timestamps.py")
+    assert timestamps.down_revision == "c3d4e5f6a7b8"
+
+    columns = []
+
+    class Recorder:
+        def add_column(self, table, column):
+            assert table == "conditional_recurring_obligations"
+            columns.append(column)
+
+    monkeypatch.setattr(timestamps, "op", Recorder())
+    timestamps.upgrade()
+
+    assert [
+        (column.name, column.nullable, str(column.server_default.arg)) for column in columns
+    ] == [
+        ("created_at", False, "now()"),
+        ("updated_at", False, "now()"),
+    ]
+
+
+def test_populated_timestamp_migration_downgrade_refuses_before_schema_changes(monkeypatch) -> None:
+    migration = _migration("d4e5f6a7b8c9_conditional_obligation_timestamps.py")
+    queries: list[str] = []
+    ddl: list[str] = []
+
+    class Connection:
+        def execute(self, query):
+            queries.append(str(query))
+
+        def scalar(self, query):
+            queries.append(str(query))
+            return True
+
+    class Recorder:
+        def get_bind(self):
+            return Connection()
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: ddl.append(name)
+
+    monkeypatch.setattr(migration, "op", Recorder())
+
+    with pytest.raises(RuntimeError, match="conditional recurring obligations"):
+        migration.downgrade()
+
+    assert "ACCESS EXCLUSIVE" in queries[0]
+    assert "conditional_recurring_obligations" in queries[1]
+    assert ddl == []
+
+
+@pytest.mark.migration
+async def test_timestamp_migration_uses_real_alembic_schema(
+    owned_migration_database: migration_fixtures.MigrationDatabase,
+) -> None:
+    """Real Alembic preserves c3 data for the compatibility forecast at d4."""
+    from app.finance.models import ConditionalRecurringObligation
+    from app.finance.service import get_cashflow_forecast
+
+    database = owned_migration_database
+    await database.migrate("upgrade", "c3d4e5f6a7b8")
+    owner, primary, fallback, obligation_id = [uuid.uuid4() for _ in range(4)]
+    db = database.connection
+    await db.execute(
+        "INSERT INTO users(id,email,password_hash,display_name,is_active) VALUES($1,$2,$3,$4,true)",
+        owner,
+        f"{owner}@example.test",
+        "test-only",
+        "Migration test",
+    )
+    for account, name, currency in [(primary, "Primary", "EUR"), (fallback, "Fallback", "USD")]:
+        await db.execute(
+            "INSERT INTO accounts(id,user_id,name,type,currency,source,is_active,is_budget_account) "
+            "VALUES($1,$2,$3,'checking',$4,'manual',true,true)",
+            account,
+            owner,
+            name,
+            currency,
+        )
+    await db.execute(
+        "INSERT INTO conditional_recurring_obligations("
+        "id,user_id,name,condition_key,condition_state,cadence,due_month,due_day,"
+        "primary_account_id,primary_amount_minor,primary_currency,fallback_account_id,"
+        "fallback_amount_minor,fallback_currency,is_active"
+        ") VALUES($1,$2,'Migration obligation','migration','unknown','monthly',NULL,21,"
+        "$3,10000,'EUR',$4,NULL,'USD',true)",
+        obligation_id,
+        owner,
+        primary,
+        fallback,
+    )
+    await database.migrate("upgrade", "d4e5f6a7b8c9")
+
+    migrated = await db.fetchrow(
+        "SELECT id, created_at, updated_at FROM conditional_recurring_obligations WHERE id=$1",
+        obligation_id,
+    )
+    assert migrated is not None
+    assert migrated["created_at"] is not None
+    assert migrated["updated_at"] is not None
+
+    engine = create_async_engine(database.url)
+    try:
+        async with engine.connect() as connection:
+            await verify_sqlalchemy(connection, database.permit)
+        sessions = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with sessions() as session:
+            obligation = await session.scalar(
+                select(ConditionalRecurringObligation).where(
+                    ConditionalRecurringObligation.id == obligation_id
+                )
+            )
+            assert obligation is not None
+            assert obligation.created_at is not None
+            assert obligation.updated_at is not None
+            forecast = await get_cashflow_forecast(session, owner, today=date(2026, 11, 20))
+            assert "conditional_obligation_unresolved" in forecast.excluded_obligation_reasons
+    finally:
+        await engine.dispose()
+
+    with pytest.raises(RuntimeError, match="conditional recurring obligations"):
+        await database.migrate("downgrade", "c3d4e5f6a7b8")
+    assert {
+        row["column_name"]
+        for row in await db.fetch(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() "
+            "AND table_name = 'conditional_recurring_obligations' "
+            "AND column_name IN ('created_at', 'updated_at')"
+        )
+    } == {"created_at", "updated_at"}
+    assert await db.fetchval("SELECT version_num FROM alembic_version") == "d4e5f6a7b8c9"
+    assert (
+        await db.fetchval(
+            "SELECT count(*) FROM conditional_recurring_obligations WHERE id=$1", obligation_id
+        )
+        == 1
+    )
 
 
 def test_legacy_monthly_filter_never_admits_annual_rows() -> None:
