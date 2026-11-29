@@ -297,7 +297,11 @@ export type CashflowStatus =
   | "overdue_uncertain"
   | "matched_actual"
   | "amount_unknown"
-  | "match_uncertain";
+  | "match_uncertain"
+  | "condition_unresolved"
+  | "fallback_amount_unknown"
+  | "native_currency_forecast_unsupported"
+  | "annual_schedule_legacy_read_only";
 
 type CashflowSuggestionCommon = {
   name: string;
@@ -315,11 +319,29 @@ export type CashflowSuggestion =
       source: "recurring";
       scheduled_item_id: string;
       financial_document_id: null;
+      conditional_recurring_obligation_id: null;
+      annual_scheduled_item_id: null;
     })
   | (CashflowSuggestionCommon & {
       source: "financial_document";
       scheduled_item_id: null;
       financial_document_id: string;
+      conditional_recurring_obligation_id: null;
+      annual_scheduled_item_id: null;
+    })
+  | (CashflowSuggestionCommon & {
+      source: "conditional_recurring_obligation";
+      scheduled_item_id: null;
+      financial_document_id: null;
+      conditional_recurring_obligation_id: string;
+      annual_scheduled_item_id: null;
+    })
+  | (CashflowSuggestionCommon & {
+      source: "annual_scheduled_item";
+      scheduled_item_id: null;
+      financial_document_id: null;
+      conditional_recurring_obligation_id: null;
+      annual_scheduled_item_id: string;
     });
 
 export interface CashflowBudgetSummary {
@@ -354,6 +376,11 @@ export function cashflowStatusLabel(status: CashflowStatus) {
     matched_actual: "Zaksięgowane",
     amount_unknown: "Brak ostatniej kwoty",
     match_uncertain: "Niejednoznaczne dopasowanie płatności",
+    condition_unresolved: "Warunek płatności nie jest rozstrzygnięty",
+    fallback_amount_unknown: "Nieznana kwota wariantu zapasowego",
+    native_currency_forecast_unsupported: "Kwota walutowa bez wyceny PLN",
+    annual_schedule_legacy_read_only:
+      "Roczna pozycja wymaga nowszej wersji aplikacji",
   };
   return labels[status];
 }

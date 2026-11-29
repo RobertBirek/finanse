@@ -80,6 +80,7 @@ async def bill_forecast_eligibility(
             .where(
                 ScheduledFinanceItem.user_id == user_id,
                 ScheduledFinanceItem.is_active.is_(True),
+                ScheduledFinanceItem.cadence == "monthly",
                 ScheduledFinanceItem.type == "expense",
                 ScheduledFinanceItem.account_id == bill.payment_account_id,
                 ScheduledFinanceItem.category_id == bill.category_id,

@@ -2,6 +2,13 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-11-29 — Kandydat zgodności po migracji
+
+### Added
+
+- Osobny kandydat powrotu na schemat po migracji harmonogramów rocznych
+  i warunkowych, bez prawa do ich edycji i bez fikcyjnej prognozy.
+
 ## [Nie wydano] — 2026-11-27 — Kredyty i pożyczki
 
 ### Added

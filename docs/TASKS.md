@@ -2,6 +2,12 @@
 
 Backlog zadań ze statusami.
 
+## Powrót po migracji harmonogramów
+
+- [x] Przygotować izolowany kod zgodności i testy offline.
+- [ ] Sprawdzić syntetyczny PostgreSQL, dokładne obrazy i odtworzenie.
+- [ ] Po osobnym odbiorze uzgodnić zakres wydania i zgodny cel powrotu.
+
 - [x] Pokazać kurs NBP i jego datę w formularzu EUR/USD na dev.
 - [ ] Odebrać zachowanie na dev; produkcja bez zmian.
 

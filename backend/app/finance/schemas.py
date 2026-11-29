@@ -511,6 +511,8 @@ class FinanceSettingsResponse(BaseModel):
 
 
 class ScheduledFinanceItemCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     name: str = Field(min_length=1, max_length=200)
     type: Literal["income", "expense"]
     account_id: uuid.UUID
@@ -531,6 +533,8 @@ class ScheduledFinanceItemCreate(BaseModel):
 
 
 class ScheduledFinanceItemUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     name: str | None = Field(default=None, min_length=1, max_length=200)
     account_id: uuid.UUID | None = None
     category_id: uuid.UUID | None = None
@@ -563,10 +567,17 @@ class CashflowDay(BaseModel):
 
 
 class CashflowSuggestion(BaseModel):
-    source: Literal["recurring", "financial_document"] = "recurring"
+    source: Literal[
+        "recurring",
+        "financial_document",
+        "conditional_recurring_obligation",
+        "annual_scheduled_item",
+    ] = "recurring"
     source_key: str | None = None
     scheduled_item_id: uuid.UUID | None = None
     financial_document_id: uuid.UUID | None = None
+    conditional_recurring_obligation_id: uuid.UUID | None = None
+    annual_scheduled_item_id: uuid.UUID | None = None
     name: str
     type: Literal["income", "expense"]
     due_date: dt.date | None
@@ -574,7 +585,16 @@ class CashflowSuggestion(BaseModel):
     currency: str = "PLN"
     amount_pln: int | None
     status: Literal[
-        "due", "overdue", "overdue_uncertain", "matched_actual", "amount_unknown", "match_uncertain"
+        "due",
+        "overdue",
+        "overdue_uncertain",
+        "matched_actual",
+        "amount_unknown",
+        "match_uncertain",
+        "condition_unresolved",
+        "fallback_amount_unknown",
+        "native_currency_forecast_unsupported",
+        "annual_schedule_legacy_read_only",
     ]
     included_in_forecast: bool
     actual_transaction_id: uuid.UUID | None = None
@@ -585,10 +605,41 @@ class CashflowSuggestion(BaseModel):
         if not self.source_key:
             raise ValueError("source_key is required")
         if self.source == "recurring":
-            if self.scheduled_item_id is None or self.financial_document_id is not None:
+            if (
+                self.scheduled_item_id is None
+                or self.financial_document_id is not None
+                or self.conditional_recurring_obligation_id is not None
+                or self.annual_scheduled_item_id is not None
+            ):
                 raise ValueError("recurring source requires only scheduled_item_id")
-        elif self.financial_document_id is None or self.scheduled_item_id is not None:
-            raise ValueError("financial_document source requires only financial_document_id")
+        elif self.source == "financial_document":
+            if (
+                self.financial_document_id is None
+                or self.scheduled_item_id is not None
+                or self.conditional_recurring_obligation_id is not None
+                or self.annual_scheduled_item_id is not None
+            ):
+                raise ValueError("financial_document source requires only financial_document_id")
+        elif self.source == "conditional_recurring_obligation":
+            if (
+                self.conditional_recurring_obligation_id is None
+                or self.scheduled_item_id is not None
+                or self.financial_document_id is not None
+                or self.annual_scheduled_item_id is not None
+            ):
+                raise ValueError(
+                    "conditional_recurring_obligation source requires only conditional obligation id"
+                )
+        else:
+            if (
+                self.annual_scheduled_item_id is None
+                or self.scheduled_item_id is not None
+                or self.financial_document_id is not None
+                or self.conditional_recurring_obligation_id is not None
+            ):
+                raise ValueError(
+                    "annual_scheduled_item source requires only annual scheduled item id"
+                )
         return self
 
 

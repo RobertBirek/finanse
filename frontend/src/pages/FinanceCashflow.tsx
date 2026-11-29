@@ -62,7 +62,7 @@ export function FinanceCashflow({
   );
   const confirmable = suggestions.filter(
     (suggestion) =>
-      suggestion.source !== "financial_document" &&
+      suggestion.source === "recurring" &&
       canConfirmSuggestion(suggestion, todayIso) &&
       eligibleItems.has(suggestion.scheduled_item_id ?? ""),
   );
@@ -72,7 +72,7 @@ export function FinanceCashflow({
       !confirmable.includes(suggestion),
   );
   const itemForDialog =
-    suggestionForDialog && suggestionForDialog.source !== "financial_document"
+    suggestionForDialog && suggestionForDialog.source === "recurring"
       ? (allItems.find(
           (item) => item.id === suggestionForDialog.scheduled_item_id,
         ) ?? null)

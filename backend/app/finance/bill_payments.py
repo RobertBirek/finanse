@@ -527,6 +527,7 @@ async def _recurring_conflict_effects(
                 select(ScheduledFinanceItem).where(
                     ScheduledFinanceItem.user_id == user_id,
                     ScheduledFinanceItem.is_active.is_(True),
+                    ScheduledFinanceItem.cadence == "monthly",
                     ScheduledFinanceItem.type == "expense",
                     ScheduledFinanceItem.account_id == posting.account_id,
                     ScheduledFinanceItem.category_id.in_(categories),

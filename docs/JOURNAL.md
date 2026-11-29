@@ -2,6 +2,17 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-11-29 — Kandydat zgodności po migracji harmonogramów
+
+- Przygotowano osobny, wyłącznie pomigracyjny kandydat powrotu dla schematu
+  `c3d4e5f6a7b8`. Zachowuje deklaracje, nie interpretuje pozycji rocznych
+  jako miesięcznych i sygnalizuje niepełną prognozę zamiast ukrywać ryzyko.
+- Lokalnie: osiem testów backendu bez bazy, Ruff i mypy dla zmienionych
+  modułów; frontend 771 testów, lint, kontrola typów i build.
+- Wymagane pozostają: testy na syntetycznym PostgreSQL, przegląd dokładnego
+  obrazu i próba powrotu z danymi. Brak dowodu wdrożenia lub kompatybilności
+  produkcyjnej. Nie korzystano z produkcyjnej bazy ani migracji.
+
 ## 2026-11-27 — Regresje widoku kredytów i pokrycie E2E
 
 - Końcowa weryfikacja po ostatniej poprawce: Vitest `769/769` przy

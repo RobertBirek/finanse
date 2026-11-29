@@ -160,6 +160,7 @@ class ScheduledFinanceItem(Base):
     )
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     cadence: Mapped[str] = mapped_column(String(20), nullable=False, default="monthly")
+    due_month: Mapped[int | None] = mapped_column(nullable=True)
     due_day: Mapped[int] = mapped_column(nullable=False)
     amount_method: Mapped[str] = mapped_column(String(20), nullable=False)
     fixed_amount_pln: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -167,6 +168,28 @@ class ScheduledFinanceItem(Base):
 
     account: Mapped["Account"] = relationship("Account")
     category: Mapped["Category"] = relationship("Category")
+
+
+class ConditionalRecurringObligation(Base):
+    """Newer-schema declaration read only by this compatibility release."""
+
+    __tablename__ = "conditional_recurring_obligations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    condition_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    condition_state: Mapped[str] = mapped_column(String(20), nullable=False)
+    cadence: Mapped[str] = mapped_column(String(20), nullable=False)
+    due_month: Mapped[int | None] = mapped_column(nullable=True)
+    due_day: Mapped[int] = mapped_column(nullable=False)
+    primary_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    primary_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    primary_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    fallback_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    fallback_amount_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fallback_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 class CategoryBudget(Base):

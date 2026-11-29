@@ -198,7 +198,11 @@ describe("FinanceCashflow", () => {
         ...forecast,
         suggestions: [
           {
+            source: "recurring",
+            source_key: "recurring:item-1:2099-01-01",
             scheduled_item_id: "item-1",
+            financial_document_id: null,
+            conditional_recurring_obligation_id: null,
             name: "Czynsz",
             type: "expense",
             due_date: "2099-01-01",
@@ -232,7 +236,11 @@ describe("FinanceCashflow", () => {
         ...forecast,
         suggestions: [
           {
+            source: "recurring",
+            source_key: "recurring:item-1:2000-01-01",
             scheduled_item_id: "item-1",
+            financial_document_id: null,
+            conditional_recurring_obligation_id: null,
             name: "Czynsz",
             type: "expense",
             due_date: "2000-01-01",
@@ -291,7 +299,11 @@ describe("FinanceCashflow", () => {
         ...forecast,
         suggestions: [
           {
+            source: "recurring",
+            source_key: "recurring:item-1:2000-01-01",
             scheduled_item_id: "item-1",
+            financial_document_id: null,
+            conditional_recurring_obligation_id: null,
             name: "Czynsz",
             type: "expense",
             due_date: "2000-01-01",
@@ -340,6 +352,7 @@ describe("FinanceCashflow", () => {
             source_key: "bill:bill-1",
             scheduled_item_id: null,
             financial_document_id: "bill-1",
+            conditional_recurring_obligation_id: null,
             name: "Faktura",
             type: "expense",
             due_date: null,
@@ -364,6 +377,75 @@ describe("FinanceCashflow", () => {
     expect(screen.getByText(/Brak terminu/)).toBeInTheDocument();
   });
 
+  it("shows a conditional obligation without offering the legacy confirmation", () => {
+    hooks.useCashflowForecast.mockReturnValue({
+      data: {
+        ...forecast,
+        suggestions: [
+          {
+            source: "conditional_recurring_obligation",
+            source_key: "conditional-recurring:obligation-1:2000-01-01",
+            scheduled_item_id: null,
+            financial_document_id: null,
+            conditional_recurring_obligation_id: "obligation-1",
+            name: "Warunkowa płatność EUR",
+            type: "expense",
+            due_date: "2000-01-01",
+            amount_pln: null,
+            status: "condition_unresolved",
+            included_in_forecast: false,
+            actual_transaction_id: null,
+            exclusion_reasons: ["conditional_obligation_unresolved"],
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderCashflow();
+
+    expect(screen.getByText("Warunkowa płatność EUR")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Potwierdź" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows an annual compatibility exclusion without offering confirmation", () => {
+    hooks.useCashflowForecast.mockReturnValue({
+      data: {
+        ...forecast,
+        suggestions: [
+          {
+            source: "annual_scheduled_item",
+            source_key: "annual-scheduled:item-annual:2000-11-21",
+            scheduled_item_id: null,
+            financial_document_id: null,
+            conditional_recurring_obligation_id: null,
+            annual_scheduled_item_id: "item-annual",
+            name: "Roczne ubezpieczenie",
+            type: "expense",
+            due_date: "2000-11-21",
+            amount_pln: null,
+            status: "annual_schedule_legacy_read_only",
+            included_in_forecast: false,
+            actual_transaction_id: null,
+            exclusion_reasons: ["annual_schedule_legacy_read_only"],
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderCashflow();
+
+    expect(screen.getByText("Roczne ubezpieczenie")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Potwierdź" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("opens the legacy confirmation only for a recurring source", () => {
     hooks.useCashflowForecast.mockReturnValue({
       data: {
@@ -374,6 +456,7 @@ describe("FinanceCashflow", () => {
             source_key: "recurring:item-1:2000-01",
             scheduled_item_id: "item-1",
             financial_document_id: null,
+            conditional_recurring_obligation_id: null,
             name: "Czynsz",
             type: "expense",
             due_date: "2000-01-01",

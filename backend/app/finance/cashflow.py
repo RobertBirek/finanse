@@ -15,6 +15,7 @@ from app.finance.dates import _add_month, _local_today, _payday_bounds
 from app.finance.models import (
     Account,
     Category,
+    ConditionalRecurringObligation,
     DocumentPaymentAllocation,
     FinanceCommandReceipt,
     FinanceSettings,
@@ -128,7 +129,10 @@ async def create_scheduled_item(
 async def get_scheduled_items(db: AsyncSession, user_id: uuid.UUID) -> list[ScheduledFinanceItem]:
     result = await db.execute(
         select(ScheduledFinanceItem)
-        .where(ScheduledFinanceItem.user_id == user_id)
+        .where(
+            ScheduledFinanceItem.user_id == user_id,
+            ScheduledFinanceItem.cadence == "monthly",
+        )
         .order_by(ScheduledFinanceItem.due_day, ScheduledFinanceItem.name)
     )
     return list(result.scalars().all())
@@ -145,7 +149,9 @@ async def update_scheduled_item(
     await lock_document_mutations(db, user_id)
     result = await db.execute(
         select(ScheduledFinanceItem).where(
-            ScheduledFinanceItem.id == item_id, ScheduledFinanceItem.user_id == user_id
+            ScheduledFinanceItem.id == item_id,
+            ScheduledFinanceItem.user_id == user_id,
+            ScheduledFinanceItem.cadence == "monthly",
         )
     )
     item = result.scalar_one_or_none()
@@ -187,7 +193,9 @@ async def delete_scheduled_item(db: AsyncSession, user_id: uuid.UUID, item_id: u
     await lock_document_mutations(db, user_id)
     result = await db.execute(
         select(ScheduledFinanceItem).where(
-            ScheduledFinanceItem.id == item_id, ScheduledFinanceItem.user_id == user_id
+            ScheduledFinanceItem.id == item_id,
+            ScheduledFinanceItem.user_id == user_id,
+            ScheduledFinanceItem.cadence == "monthly",
         )
     )
     item = result.scalar_one_or_none()
@@ -391,6 +399,16 @@ async def get_cashflow_forecast(
     last_payday, next_payday = _payday_bounds(today, settings.payday_day)
     grace = timedelta(days=settings.overdue_grace_days)
     items = [item for item in await get_scheduled_items(db, user_id) if item.is_active]
+    conditional_obligations = list(
+        (
+            await db.execute(
+                select(ConditionalRecurringObligation).where(
+                    ConditionalRecurringObligation.user_id == user_id,
+                    ConditionalRecurringObligation.is_active.is_(True),
+                )
+            )
+        ).scalars()
+    )
     from app.finance.bill_forecast import project_bill_cashflows
 
     bill_projection = await project_bill_cashflows(
@@ -398,7 +416,18 @@ async def get_cashflow_forecast(
     )
     current_month = today.replace(day=1)
     grace_start = today - grace
-    month = grace_start.replace(day=1)
+    annual_items = list(
+        (
+            await db.execute(
+                select(ScheduledFinanceItem).where(
+                    ScheduledFinanceItem.user_id == user_id,
+                    ScheduledFinanceItem.cadence == "annual",
+                )
+            )
+        ).scalars()
+    )
+    occurrence_start_month = grace_start.replace(day=1)
+    month = occurrence_start_month
     occurrences: list[tuple[ScheduledFinanceItem, date]] = []
     while month <= horizon_end:
         for item in items:
@@ -439,6 +468,50 @@ async def get_cashflow_forecast(
         today + timedelta(days=offset): 0 for offset in range(settings.forecast_horizon_days)
     }
     suggestions: list[CashflowSuggestion] = []
+    from app.finance.recurring_rollback_compat import (
+        annual_schedule_exclusion,
+        annual_schedule_occurrences,
+    )
+
+    annual_occurrences = {
+        (item.id, due_date)
+        for item in annual_items
+        if item.is_active
+        for due_date in annual_schedule_occurrences(
+            item, start=occurrence_start_month, end=horizon_end
+        )
+    }
+    covered_annual_occurrences: set[tuple[uuid.UUID, date]] = set()
+    if annual_items:
+        covered_annual_occurrences = {
+            (scheduled_item_id, occurrence_date)
+            for scheduled_item_id, occurrence_date in (
+                await db.execute(
+                    select(
+                        RecurringOccurrenceCoverage.scheduled_item_id,
+                        RecurringOccurrenceCoverage.occurrence_date,
+                    ).where(
+                        RecurringOccurrenceCoverage.user_id == user_id,
+                        RecurringOccurrenceCoverage.scheduled_item_id.in_(
+                            [item.id for item in annual_items]
+                        ),
+                        RecurringOccurrenceCoverage.occurrence_date >= occurrence_start_month,
+                        RecurringOccurrenceCoverage.occurrence_date <= horizon_end,
+                    )
+                )
+            ).all()
+        }
+    annual_occurrences.update(covered_annual_occurrences)
+    annual_by_id = {item.id: item for item in annual_items}
+    suggestions.extend(
+        annual_schedule_exclusion(
+            annual_by_id[item_id],
+            due_date,
+            covered=(item_id, due_date) in covered_annual_occurrences,
+        )
+        for item_id, due_date in annual_occurrences
+        if item_id in annual_by_id
+    )
     consumed_actuals = set(confirmed.values())
     candidates: dict[str, set[uuid.UUID]] = {}
     candidate_counts: dict[uuid.UUID, int] = defaultdict(int)
@@ -524,6 +597,15 @@ async def get_cashflow_forecast(
         if projected_day in day_changes:
             day_changes[projected_day] += change
     suggestions.extend(bill_projection.entries)
+    from app.finance.recurring_rollback_compat import conditional_exclusion, conditional_occurrences
+
+    for obligation in conditional_obligations:
+        suggestions.extend(
+            conditional_exclusion(obligation, due_date)
+            for due_date in conditional_occurrences(
+                obligation, start=grace_start.replace(day=1), end=horizon_end
+            )
+        )
     opening_balance = await _budget_balance(db, user_id)
     balance = opening_balance
     days = []
@@ -600,6 +682,7 @@ async def confirm_scheduled_item(
             ScheduledFinanceItem.id == item_id,
             ScheduledFinanceItem.user_id == user_id,
             ScheduledFinanceItem.is_active.is_(True),
+            ScheduledFinanceItem.cadence == "monthly",
         )
         .with_for_update()
     )
