@@ -49,6 +49,47 @@ def _conditional_obligation_fixture(
     )
 
 
+async def _create_synthetic_owner(db) -> uuid.UUID:
+    """Persist the owner required by domain services and audit-event FKs."""
+    from app.identity.models import User
+
+    owner = uuid.uuid4()
+    db.add(
+        User(
+            id=owner,
+            email=f"{owner}@example.test",
+            password_hash="test-only",
+            display_name="Rollback compatibility test",
+        )
+    )
+    await db.flush()
+    return owner
+
+
+@pytest.mark.asyncio
+async def test_synthetic_owner_fixture_adds_and_flushes_a_real_user() -> None:
+    class Session:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+            self.flushed = False
+
+        def add(self, instance: object) -> None:
+            self.added.append(instance)
+
+        async def flush(self) -> None:
+            self.flushed = True
+
+    session = Session()
+
+    owner = await _create_synthetic_owner(session)
+
+    assert session.flushed is True
+    assert len(session.added) == 1
+    user = session.added[0]
+    assert user.id == owner
+    assert user.email == f"{owner}@example.test"
+
+
 def test_old_schedule_payload_rejects_new_annual_fields() -> None:
     payload = {
         "name": "Annual insurance",
@@ -371,7 +412,7 @@ async def test_old_schedule_routes_hide_and_refuse_to_mutate_annual_rows(db_sess
         update_scheduled_item,
     )
 
-    owner = uuid.uuid4()
+    owner = await _create_synthetic_owner(db_session)
     account = await create_account(
         db_session, owner, AccountCreate(name="Account", type="checking")
     )
@@ -414,7 +455,7 @@ async def test_conditional_obligation_before_payday_suppresses_safe_limit(db_ses
     from app.finance.schemas import AccountCreate
     from app.finance.service import create_account, get_cashflow_forecast
 
-    owner = uuid.uuid4()
+    owner = await _create_synthetic_owner(db_session)
     eur_account = await create_account(
         db_session, owner, AccountCreate(name="EUR", type="checking", currency="EUR")
     )
@@ -452,7 +493,7 @@ async def test_annual_expense_before_payday_is_visible_but_hides_safe_limit(db_s
         get_cashflow_forecast,
     )
 
-    owner = uuid.uuid4()
+    owner = await _create_synthetic_owner(db_session)
     account = await create_account(
         db_session, owner, AccountCreate(name="Account", type="checking")
     )
@@ -509,7 +550,7 @@ async def test_covered_annual_occurrence_remains_visible_without_double_counting
         get_cashflow_forecast,
     )
 
-    owner = uuid.uuid4()
+    owner = await _create_synthetic_owner(db_session)
     account = await create_account(
         db_session, owner, AccountCreate(name="Account", type="checking")
     )

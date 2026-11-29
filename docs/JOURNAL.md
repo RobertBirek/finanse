@@ -4,6 +4,10 @@ Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
 ## 2026-11-29 — Kandydat zgodności po migracji harmonogramów
 
+- CI `46251670884` wykryło brak syntetycznego użytkownika dla zapisu audytu.
+  Fixture tworzy i zapisuje użytkownika przed serwisami; test offline
+  potwierdza kolejność. 10 testów bez bazy, Ruff i mypy przeszły; wykonanie
+  testów PostgreSQL wymaga odrębnie zatwierdzonego ponowienia.
 - CI `46249017309` wykryło brak UUID w syntetycznym rekordzie testu
   zgodności. Fixture tworzy teraz identyfikator jawnie; dodano test SQL
   offline. Dziewięć testów backendu bez bazy, Ruff i mypy przeszło.
