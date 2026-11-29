@@ -11,8 +11,11 @@ Backlog zadań ze statusami.
   zapasowym rachunkiem oraz właścicielem/walidacją domenową; bez postings.
 - [x] Pominąć nierozstrzygnięte lub niewycenione zobowiązanie w arytmetyce
   PLN i ukryć limit bezpieczny do wypłaty.
+- [x] Dodać addytywną migrację timestampów `d4e5f6a7b8c9` po deklaracjach
+  warunkowych; bez uruchamiania migracji poza izolowanym testem.
 - [ ] Uruchomić testy integracyjne PostgreSQL w zatwierdzonym środowisku:
-  owner-scoping, zgodność konta/waluty, migrację oraz blokadę limitu dziennego.
+  owner-scoping, zgodność konta/waluty, migrację timestampów oraz blokadę limitu
+  dziennego.
 - [ ] Odbiór UX i osobna decyzja o integracji/migracji; nie wprowadzać
   przykładowego sprzedawcy lub kwoty jako danych użytkownika.
 

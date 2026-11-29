@@ -2,6 +2,13 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Lokalnie, bez wdrożenia] — 2026-11-29 — Timestamps zobowiązań warunkowych
+
+### Fixed
+
+- Addytywna migracja uzupełnia `created_at` i `updated_at` tabeli deklaracji
+  cyklicznych zgodnie z `Base`; testy grafu Alembic chronią pojedynczy head.
+
 ## [Lokalnie, bez wdrożenia] — 2026-11-28 — Warunkowe zobowiązania walutowe
 
 ### Added

@@ -2,6 +2,15 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-11-29 — Timestamps deklaracji warunkowych
+
+- Po `c3d4e5f6a7b8` dodano addytywną migrację `d4e5f6a7b8c9` z
+  `created_at` i `updated_at`, zgodnie z dziedziczeniem `Base`. Regresja
+  sprawdza liniowy graf Alembic i DDL migracji, bez `create_all`.
+- Lokalnie `alembic heads`, pięć testów bez bazy i Ruff przeszły. Test
+  rzeczywistego schematu wymaga oficjalnego permitu CI i nie został lokalnie
+  uruchomiony. Bez migracji, produkcji lub wdrożenia.
+
 ## 2026-11-28 — Weryfikacja propozycji cyklicznych
 
 - Przegląd odzyskiwania: poprzednia aplikacja nie jest bezpiecznym celem
