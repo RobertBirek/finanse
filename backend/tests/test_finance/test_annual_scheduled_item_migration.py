@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests import migration_fixtures
-from tests.database_safety import verify_sqlalchemy
 
 owned_migration_database = migration_fixtures.owned_migration_database
 
@@ -229,10 +228,9 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
     assert migrated["created_at"] is not None
     assert migrated["updated_at"] is not None
 
+    await database.verify_child()
     engine = create_async_engine(database.url)
     try:
-        async with engine.connect() as connection:
-            await verify_sqlalchemy(connection, database.permit)
         sessions = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with sessions() as session:
             obligation = await session.scalar(
