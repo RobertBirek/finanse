@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.finance.schemas import ScheduledFinanceItemCreate, ScheduledFinanceItemUpdate
 from tests import migration_fixtures
-from tests.database_safety import verify_sqlalchemy
 
 owned_migration_database = migration_fixtures.owned_migration_database
 
@@ -237,10 +236,9 @@ async def test_timestamp_migration_uses_real_alembic_schema(
     assert migrated["created_at"] is not None
     assert migrated["updated_at"] is not None
 
+    await database.verify_child()
     engine = create_async_engine(database.url)
     try:
-        async with engine.connect() as connection:
-            await verify_sqlalchemy(connection, database.permit)
         sessions = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         async with sessions() as session:
             obligation = await session.scalar(
