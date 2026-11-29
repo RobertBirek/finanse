@@ -21,6 +21,34 @@ def _migration(revision: str):
     return module
 
 
+def _conditional_obligation_fixture(
+    *,
+    user_id: uuid.UUID | None = None,
+    primary_account_id: uuid.UUID | None = None,
+    fallback_account_id: uuid.UUID | None = None,
+):
+    """Synthetic post-migration row; the compatibility model is read-only."""
+    from app.finance.models import ConditionalRecurringObligation
+
+    return ConditionalRecurringObligation(
+        id=uuid.uuid4(),
+        user_id=user_id or uuid.uuid4(),
+        name="Conditional EUR payment",
+        condition_key="payday-condition",
+        condition_state="unknown",
+        cadence="monthly",
+        due_month=None,
+        due_day=21,
+        primary_account_id=primary_account_id or uuid.uuid4(),
+        primary_amount_minor=10_000,
+        primary_currency="EUR",
+        fallback_account_id=fallback_account_id or uuid.uuid4(),
+        fallback_amount_minor=None,
+        fallback_currency="USD",
+        is_active=True,
+    )
+
+
 def test_old_schedule_payload_rejects_new_annual_fields() -> None:
     payload = {
         "name": "Annual insurance",
@@ -83,6 +111,24 @@ def test_conditional_obligation_before_payday_hides_safe_limit_without_creating_
     assert suggestion.included_in_forecast is False
     assert suggestion.exclusion_reasons == ["conditional_obligation_unresolved"]
     assert suggestion.due_date == date(2026, 11, 21)
+
+
+def test_conditional_obligation_fixture_provides_id_for_the_post_migration_insert() -> None:
+    from sqlalchemy import insert
+    from sqlalchemy.dialects import postgresql
+
+    obligation = _conditional_obligation_fixture()
+    statement = insert(obligation.__table__).values(
+        {
+            column.name: getattr(obligation, column.name)
+            for column in obligation.__table__.columns
+            if column.name not in {"created_at", "updated_at"}
+        }
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+
+    assert isinstance(obligation.id, uuid.UUID)
+    assert "INSERT INTO conditional_recurring_obligations (id," in compiled
 
 
 def test_annual_schedule_is_an_explicit_non_numeric_exclusion_at_its_anchor() -> None:
@@ -364,7 +410,7 @@ async def test_old_schedule_routes_hide_and_refuse_to_mutate_annual_rows(db_sess
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_conditional_obligation_before_payday_suppresses_safe_limit(db_session) -> None:
-    from app.finance.models import ConditionalRecurringObligation, FinanceSettings
+    from app.finance.models import FinanceSettings
     from app.finance.schemas import AccountCreate
     from app.finance.service import create_account, get_cashflow_forecast
 
@@ -379,21 +425,10 @@ async def test_conditional_obligation_before_payday_suppresses_safe_limit(db_ses
         FinanceSettings(user_id=owner, payday_day=28, forecast_horizon_days=8, overdue_grace_days=3)
     )
     db_session.add(
-        ConditionalRecurringObligation(
+        _conditional_obligation_fixture(
             user_id=owner,
-            name="Conditional EUR payment",
-            condition_key="payday-condition",
-            condition_state="unknown",
-            cadence="monthly",
-            due_month=None,
-            due_day=21,
             primary_account_id=eur_account.id,
-            primary_amount_minor=10_000,
-            primary_currency="EUR",
             fallback_account_id=usd_account.id,
-            fallback_amount_minor=None,
-            fallback_currency="USD",
-            is_active=True,
         )
     )
     await db_session.flush()

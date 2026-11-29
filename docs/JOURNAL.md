@@ -4,6 +4,10 @@ Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
 ## 2026-11-29 — Kandydat zgodności po migracji harmonogramów
 
+- CI `46249017309` wykryło brak UUID w syntetycznym rekordzie testu
+  zgodności. Fixture tworzy teraz identyfikator jawnie; dodano test SQL
+  offline. Dziewięć testów backendu bez bazy, Ruff i mypy przeszło.
+  Weryfikacja PostgreSQL wymaga ponownego, osobno zatwierdzonego CI.
 - Przygotowano osobny, wyłącznie pomigracyjny kandydat powrotu dla schematu
   `c3d4e5f6a7b8`. Zachowuje deklaracje, nie interpretuje pozycji rocznych
   jako miesięcznych i sygnalizuje niepełną prognozę zamiast ukrywać ryzyko.
