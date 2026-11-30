@@ -2,6 +2,32 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Lokalnie, bez wdrożenia] — 2026-11-30 — Cykliczne wydatki z historii
+
+### Changed
+
+- Lista `/finances/transactions` nie pokazuje już w „Więcej” akcji opisu,
+  kategorii ani korekty dat; pozostają one dostępne w ich właściwych widokach.
+- Jednoznaczny importowany wydatek ma osobną, dostępną ikonę otwierającą modal
+  propozycji. Dane wyciągu są dowodem, a data transakcji nie staje się terminem.
+
+### Added
+
+- Modal PLN przekazuje wyłącznie bezpieczną propozycję do jawnie zapisywanego,
+  edytowalnego formularza harmonogramu. Modal EUR/USD zapisuje wyłącznie
+  warunkowe zobowiązanie z ręcznym wariantem zapasowym i terminem; nie wycenia
+  PLN i nie tworzy wpisów księgi ani automatycznych harmonogramów.
+- Addytywna migracja `e6f7a8b9c0d1` wiąże deklarację utworzoną z historii z
+  jednym exact `ImportEvidence` ownera. PostgreSQL egzekwuje tę unikalność;
+  nowa idempotentna komenda importowa ponownie sprawdza dowód, ownera,
+  rachunek, kwotę i walutę bez tworzenia transakcji lub postings.
+
+### Fixed
+
+- Sugestia pozostaje nierozstrzygnięta, gdy owner ma aktywne warunkowe
+  zobowiązanie dla tego samego rachunku i waluty. Lista przekazuje do modala
+  tylko rachunek z dokładnego `ImportEvidence.posting_id`, nie pierwszy debit.
+
 ## [Lokalnie, bez wdrożenia] — 2026-11-29 — Timestamps zobowiązań warunkowych
 
 ### Fixed

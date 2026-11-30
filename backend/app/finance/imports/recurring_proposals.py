@@ -12,6 +12,10 @@ from sqlalchemy import func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.finance.conditional_recurring_obligations import (
+    existing_obligation_snapshot,
+    existing_obligations_for_account_currency,
+)
 from app.finance.imports.contracts import StatementRow
 from app.finance.imports.decisions import normalized_reference
 from app.finance.imports.models import (
@@ -30,7 +34,12 @@ from app.finance.imports.recurring_detection import (
     _merchant_key,
     analyze_new_recurring_schedule,
 )
-from app.finance.models import Account, FinancialTransaction, Posting, ScheduledFinanceItem
+from app.finance.models import (
+    Account,
+    FinancialTransaction,
+    Posting,
+    ScheduledFinanceItem,
+)
 
 MAX_CANDIDATE_HISTORY_OBSERVATIONS = 26
 HISTORY_LOOKBACK_YEARS = 2
@@ -52,6 +61,19 @@ class RecurringProposalResponse(BaseModel):
     reason: str | None = None
     proposal: NewScheduleProposal | None = None
     evidence: tuple[RecurrenceEvidence, ...] = ()
+    existing_conditional_obligations: tuple[ExistingConditionalObligation, ...] = ()
+    existing_conditional_obligation_snapshot: str | None = None
+
+
+class ExistingConditionalObligation(BaseModel):
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
+    id: uuid.UUID
+    name: str
+    cadence: str
+    due_day: int
+    primary_amount_minor: int
+    primary_currency: str
 
 
 def proposal_response(analysis: RecurrenceAnalysis) -> RecurringProposalResponse:
@@ -175,13 +197,6 @@ async def _current_observation(
         return None, "current_row_not_eligible"
     if not _source_binds_account(source, revision.result, account):
         return None, "current_source_account_uncertain"
-    already_imported = await db.scalar(
-        select(ImportEvidence.id).where(
-            ImportEvidence.user_id == owner, ImportEvidence.row_id == row.id
-        )
-    )
-    if already_imported is not None:
-        return None, "current_row_already_imported"
     identity = f"{source.bank}:{account.id}:{value.currency}:{value.bank_reference}"
     return (
         VerifiedExpenseObservation(
@@ -248,6 +263,9 @@ async def propose_recurring_expense(
         .scalars()
         .all()
     )
+    active_conditional_obligations = await existing_obligations_for_account_currency(
+        db, owner, account_id, current.currency
+    )
 
     merchant = _merchant_key(current.description)
     # PostgreSQL's normalize/lower expression below is only relied on for an
@@ -279,6 +297,7 @@ async def propose_recurring_expense(
             )
             .where(
                 ImportEvidence.user_id == owner,
+                ImportEvidence.row_id != row_id,
                 FinancialTransaction.user_id == owner,
                 FinancialTransaction.type == "expense",
                 FinancialTransaction.is_pending.is_(False),
@@ -348,4 +367,19 @@ async def propose_recurring_expense(
         return proposal_response(
             RecurrenceAnalysis(status="uncertain", reason=reason, evidence=analysis.evidence)
         )
-    return proposal_response(analysis)
+    response = proposal_response(analysis)
+    if analysis.status == "proposed" and active_conditional_obligations:
+        return response.model_copy(
+            update={
+                "existing_conditional_obligations": tuple(
+                    ExistingConditionalObligation.model_validate(record)
+                    for record in active_conditional_obligations
+                ),
+                "existing_conditional_obligation_snapshot": existing_obligation_snapshot(
+                    account_id=account_id,
+                    currency=current.currency,
+                    obligations=active_conditional_obligations,
+                ),
+            }
+        )
+    return response

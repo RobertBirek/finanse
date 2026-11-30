@@ -120,6 +120,10 @@ export interface Transaction {
   is_pending: boolean;
   project_id: string | null;
   source: string;
+  import_batch_id?: string | null;
+  import_row_id?: string | null;
+  import_posting_id?: string | null;
+  import_evidence_id?: string | null;
   postings: Posting[];
   updated_at?: string;
   date_metadata?: TransactionDateMetadata | null;
@@ -311,6 +315,13 @@ export type ConditionalRecurringObligationInput = Omit<
   ConditionalRecurringObligation,
   "id" | "is_active"
 >;
+
+export type ConditionalRecurringObligationFromImportInput =
+  ConditionalRecurringObligationInput & {
+    import_evidence_id: string;
+    existing_obligation_ids: string[];
+    existing_obligation_snapshot: string | null;
+  };
 
 export interface ScheduledFinanceConfirmation {
   transaction: Transaction;
@@ -1238,6 +1249,27 @@ export function useCreateConditionalRecurringObligation() {
         await api.post<ConditionalRecurringObligation>(
           "/finance/cashflow/conditional-obligations",
           input,
+        )
+      ).data,
+    onSuccess: () => invalidateCashflowMutationQueries(queryClient),
+  });
+}
+
+export function useCreateConditionalRecurringObligationFromImport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      input,
+      idempotencyKey,
+    }: {
+      input: ConditionalRecurringObligationFromImportInput;
+      idempotencyKey: string;
+    }) =>
+      (
+        await api.post<ConditionalRecurringObligation>(
+          "/finance/cashflow/conditional-obligations/from-import",
+          input,
+          { headers: { "Idempotency-Key": idempotencyKey } },
         )
       ).data,
     onSuccess: () => invalidateCashflowMutationQueries(queryClient),

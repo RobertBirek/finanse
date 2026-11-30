@@ -6,6 +6,8 @@ const hooks = vi.hoisted(() => ({
   useRecurringExpenseProposal: vi.fn(),
   useCreateScheduledFinanceItem: vi.fn(),
   useUpdateScheduledFinanceItem: vi.fn(),
+  useCreateConditionalRecurringObligation: vi.fn(),
+  useCreateConditionalRecurringObligationFromImport: vi.fn(),
 }));
 
 vi.mock("../../../api/bankImports", async (importOriginal) => {
@@ -24,6 +26,10 @@ vi.mock("../../../api/finance", async (importOriginal) => {
     ...original,
     useCreateScheduledFinanceItem: hooks.useCreateScheduledFinanceItem,
     useUpdateScheduledFinanceItem: hooks.useUpdateScheduledFinanceItem,
+    useCreateConditionalRecurringObligation:
+      hooks.useCreateConditionalRecurringObligation,
+    useCreateConditionalRecurringObligationFromImport:
+      hooks.useCreateConditionalRecurringObligationFromImport,
   };
 });
 
@@ -59,6 +65,16 @@ describe("RecurringExpenseProposal", () => {
       error: null,
     });
     hooks.useUpdateScheduledFinanceItem.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      error: null,
+    });
+    hooks.useCreateConditionalRecurringObligation.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      error: null,
+    });
+    hooks.useCreateConditionalRecurringObligationFromImport.mockReturnValue({
       mutate: vi.fn(),
       isPending: false,
       error: null,
@@ -213,5 +229,95 @@ describe("RecurringExpenseProposal", () => {
       screen.getByRole("button", { name: "Ponów sprawdzenie sugestii" }),
     );
     expect(mutate).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates a foreign conditional obligation with native evidence only", () => {
+    hooks.useRecurringExpenseProposal.mockReturnValue({
+      data: {
+        status: "proposed",
+        reason: null,
+        proposal: {
+          target: "new_schedule",
+          merchant: "foreign.example",
+          frequency: "monthly",
+          amount_kind: "stable",
+          amount_minor: -12345,
+          currency: "EUR",
+          formal_deadline: null,
+        },
+        evidence: [],
+      },
+      error: null,
+      isPending: false,
+      mutate: vi.fn(),
+    });
+    render(
+      <RecurringExpenseProposal
+        batchId="batch-a"
+        rowId="row-a"
+        accountId="account-eur"
+        importEvidenceId="evidence-a"
+        accounts={[
+          ...accounts,
+          {
+            ...accounts[0],
+            id: "account-eur",
+            name: "Eurokonto",
+            currency: "EUR",
+          },
+        ]}
+        categories={categories}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sprawdź sugestię cykliczności" }),
+    );
+    expect(screen.getByText(/bez kursu i kwoty PLN/i)).toBeVisible();
+    expect(screen.queryByLabelText("Kwota (PLN)")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Zapisz warunkowe zobowiązanie" }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Warunek"), {
+      target: { value: "payment_method" },
+    });
+    fireEvent.change(screen.getByLabelText("Termin (dzień 1–28)"), {
+      target: { value: "5" },
+    });
+    fireEvent.change(screen.getByLabelText("Rachunek zapasowy"), {
+      target: { value: "account-pln" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Zapisz warunkowe zobowiązanie" }),
+    );
+    expect(
+      hooks.useCreateConditionalRecurringObligationFromImport().mutate,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          import_evidence_id: "evidence-a",
+          primary_currency: "EUR",
+          primary_amount_minor: 12345,
+          condition_state: "unknown",
+          fallback_account_id: "account-pln",
+        }),
+      }),
+    );
+    expect(
+      hooks.useCreateConditionalRecurringObligationFromImport().mutate.mock
+        .calls[0][0].input,
+    ).not.toHaveProperty("base_amount_pln");
+    const mutate =
+      hooks.useCreateConditionalRecurringObligationFromImport().mutate;
+    const save = screen.getByRole("button", {
+      name: "Zapisz warunkowe zobowiązanie",
+    });
+    const firstKey = mutate.mock.calls[0][0].idempotencyKey;
+    fireEvent.click(save);
+    expect(mutate.mock.calls[1][0].idempotencyKey).toBe(firstKey);
+    fireEvent.change(screen.getByLabelText("Termin (dzień 1–28)"), {
+      target: { value: "6" },
+    });
+    fireEvent.click(save);
+    expect(mutate.mock.calls[2][0].idempotencyKey).not.toBe(firstKey);
   });
 });

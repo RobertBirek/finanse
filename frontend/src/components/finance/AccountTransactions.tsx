@@ -258,6 +258,7 @@ export function TransactionList({
   accounts,
   onDetails,
   onEdit,
+  onRecurringSchedule,
   transactions,
   loading,
   error,
@@ -267,6 +268,7 @@ export function TransactionList({
   accounts?: Account[];
   onDetails?: (id: string) => void;
   onEdit?: (id: string) => void;
+  onRecurringSchedule?: (transaction: Transaction) => void;
   transactions: Transaction[] | undefined;
   loading: boolean;
   error: boolean;
@@ -534,20 +536,32 @@ export function TransactionList({
               )}
             </p>
             {onEdit ? (
-              <UnifiedTransactionActions
-                transaction={historyTransaction}
-                openingAccountId={isOpening ? posting?.account_id : undefined}
-                deleting={isDeleting || deleteMutation.isPending}
-                onDetails={onDetails}
-                onEdit={onEdit}
-                onAnnotations={() => setAnnotationTarget(transaction.id)}
-                onCategories={() => setCategoryTarget(transaction.id)}
-                onDates={() => setDateTarget(transaction)}
-                onDelete={() => {
-                  if (deleteMutation.isError) deleteMutation.reset();
-                  setDeleteTarget(transaction);
-                }}
-              />
+              <div className="flex items-center gap-2">
+                {transaction.type === "expense" &&
+                transaction.source === "bank_import" &&
+                transaction.import_batch_id &&
+                transaction.import_row_id &&
+                transaction.import_posting_id &&
+                onRecurringSchedule ? (
+                  <IconButton
+                    icon="recurring"
+                    label={`Ustaw jako cykliczną: ${transaction.description}`}
+                    tooltip="Ustaw jako cykliczną"
+                    onClick={() => onRecurringSchedule(transaction)}
+                  />
+                ) : null}
+                <UnifiedTransactionActions
+                  transaction={historyTransaction}
+                  openingAccountId={isOpening ? posting?.account_id : undefined}
+                  deleting={isDeleting || deleteMutation.isPending}
+                  onDetails={onDetails}
+                  onEdit={onEdit}
+                  onDelete={() => {
+                    if (deleteMutation.isError) deleteMutation.reset();
+                    setDeleteTarget(transaction);
+                  }}
+                />
+              </div>
             ) : (
               <div className="flex flex-wrap gap-2">
                 {isOpening && posting?.account_id ? (
@@ -654,9 +668,6 @@ function UnifiedTransactionActions({
   deleting,
   onDetails,
   onEdit,
-  onAnnotations,
-  onCategories,
-  onDates,
   onDelete,
 }: {
   transaction: HistoryTransaction;
@@ -664,9 +675,6 @@ function UnifiedTransactionActions({
   deleting: boolean;
   onDetails?: (id: string) => void;
   onEdit: (id: string) => void;
-  onAnnotations: () => void;
-  onCategories: () => void;
-  onDates: () => void;
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
@@ -681,47 +689,6 @@ function UnifiedTransactionActions({
       {(close) => (
         <>
           <TransactionHistoryActions transaction={transaction} />
-          {!opening && (
-            <button
-              type="button"
-              className="btn-secondary px-3 py-1.5 text-sm"
-              disabled={deleting}
-              onClick={() => {
-                close();
-                onAnnotations();
-              }}
-            >
-              Opis i oznaczenia
-            </button>
-          )}
-          {transaction.type === "expense" && (
-            <button
-              type="button"
-              className="btn-secondary px-3 py-1.5 text-sm"
-              disabled={deleting}
-              onClick={() => {
-                close();
-                onCategories();
-              }}
-            >
-              Zmień kategorie
-            </button>
-          )}
-          {transaction.type === "expense" &&
-            transaction.source === "manual" &&
-            transaction.updated_at && (
-              <button
-                type="button"
-                className="btn-secondary px-3 py-1.5 text-sm"
-                disabled={deleting}
-                onClick={() => {
-                  close();
-                  onDates();
-                }}
-              >
-                Koryguj daty
-              </button>
-            )}
           <IconButton
             icon="details"
             label={`Szczegóły: ${transaction.description}`}

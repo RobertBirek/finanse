@@ -212,6 +212,16 @@ class ConditionalRecurringObligation(Base):
             ["accounts.id", "accounts.user_id"],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["import_evidence_id", "user_id"],
+            ["bank_import_evidence.id", "bank_import_evidence.user_id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "import_evidence_id",
+            name="uq_conditional_obligation_owner_import_evidence",
+        ),
         Index("ix_conditional_obligation_owner_active", "user_id", "is_active"),
     )
 
@@ -228,6 +238,7 @@ class ConditionalRecurringObligation(Base):
     fallback_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     fallback_amount_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     fallback_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    import_evidence_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 

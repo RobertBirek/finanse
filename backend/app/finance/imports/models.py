@@ -351,6 +351,7 @@ class ImportEvidence(ImportOwned):
     __tablename__ = "bank_import_evidence"
     __table_args__ = (
         UniqueConstraint("row_id", "component", name="uq_bank_import_evidence_component"),
+        UniqueConstraint("id", "user_id", name="uq_bank_import_evidence_owner"),
         ForeignKeyConstraint(
             ["row_id", "user_id", "batch_id"],
             ["bank_import_rows.id", "bank_import_rows.user_id", "bank_import_rows.batch_id"],

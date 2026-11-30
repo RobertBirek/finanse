@@ -22,7 +22,13 @@ from app.finance.cashflow import ScheduleConfirmationConflict
 from app.finance.categorization_context import digest
 from app.finance.categorization_router import router as categorization_router
 from app.finance.conditional_recurring_obligations import (
+    ConditionalObligationImportError,
+)
+from app.finance.conditional_recurring_obligations import (
     create as create_conditional_recurring_obligation,
+)
+from app.finance.conditional_recurring_obligations import (
+    create_from_import as create_conditional_recurring_obligation_from_import,
 )
 from app.finance.conditional_recurring_obligations import (
     delete as delete_conditional_recurring_obligation,
@@ -66,6 +72,7 @@ from app.finance.schemas import (
     CategorySummaryResponse,
     CategoryUpdate,
     ConditionalRecurringObligationCreate,
+    ConditionalRecurringObligationFromImportCreate,
     ConditionalRecurringObligationResponse,
     ConditionalRecurringObligationUpdate,
     ExchangeCreate,
@@ -737,6 +744,35 @@ async def create_conditional_recurring_obligation_endpoint(
         record = await create_conditional_recurring_obligation(db, current_user.id, data)
         return ConditionalRecurringObligationResponse.model_validate(record)
     except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+
+
+@router.post(
+    "/cashflow/conditional-obligations/from-import",
+    response_model=ConditionalRecurringObligationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_conditional_recurring_obligation_from_import_endpoint(
+    data: ConditionalRecurringObligationFromImportCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=255)],
+) -> ConditionalRecurringObligationResponse:
+    try:
+        record = await create_conditional_recurring_obligation_from_import(
+            db, current_user.id, data, idempotency_key=idempotency_key
+        )
+        await db.commit()
+        return ConditionalRecurringObligationResponse.model_validate(record)
+    except ConditionalObligationImportError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=error.status, detail={"code": error.code, "message": str(error)}
+        ) from error
+    except ValueError as error:
+        await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
         ) from error

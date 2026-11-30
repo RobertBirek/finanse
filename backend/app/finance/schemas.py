@@ -422,6 +422,9 @@ class TransactionHistoryItem(TransactionResponse):
     ledger_editable: bool | None = None
     ledger_lock_reason: str | None = None
     import_batch_id: uuid.UUID | None = None
+    import_row_id: uuid.UUID | None = None
+    import_posting_id: uuid.UUID | None = None
+    import_evidence_id: uuid.UUID | None = None
     financial_document_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
@@ -605,6 +608,14 @@ class ConditionalRecurringObligationCreate(BaseModel):
         if self.cadence == "monthly" and self.due_month is not None:
             raise ValueError("due_month must be omitted for monthly cadence")
         return self
+
+
+class ConditionalRecurringObligationFromImportCreate(ConditionalRecurringObligationCreate):
+    """Explicit, evidence-bound declaration created only through the import command."""
+
+    import_evidence_id: uuid.UUID
+    existing_obligation_ids: list[uuid.UUID] = Field(default_factory=list)
+    existing_obligation_snapshot: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class ConditionalRecurringObligationUpdate(BaseModel):

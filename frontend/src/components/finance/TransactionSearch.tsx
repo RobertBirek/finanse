@@ -1,7 +1,7 @@
 import { TransactionDetail } from "./TransactionDetail";
 import { TransactionFilters } from "./TransactionFilters";
 import { TransactionEditorDialog } from "./TransactionEditorDialog";
-import type { TransactionSearchParams } from "../../api/finance";
+import type { Transaction, TransactionSearchParams } from "../../api/finance";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useAccounts,
@@ -15,7 +15,10 @@ import {
 } from "../../lib/transactionSearch";
 import { QueryFeedback } from "../QueryFeedback";
 import { IconButton } from "../IconButton";
+import { Dialog } from "../Dialog";
 import { TransactionList } from "./AccountTransactions";
+import { RecurringExpenseProposal } from "./imports/RecurringExpenseProposal";
+import { importEvidenceAccountId } from "./transactionImportEvidence";
 import { retainFinancePeriod } from "./useFinancePeriod";
 import "../../styles/transaction-compact.css";
 
@@ -23,6 +26,8 @@ export function TransactionSearch() {
   const [search, setSearch] = useSearchParams();
   const [compactList, setCompactList] = useState(false);
   const [editorId, setEditorId] = useState<string | null>(null);
+  const [recurringTransaction, setRecurringTransaction] =
+    useState<Transaction | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const accounts = useAccounts();
@@ -158,6 +163,7 @@ export function TransactionSearch() {
                     error={false}
                     onDetails={openDetail}
                     onEdit={setEditorId}
+                    onRecurringSchedule={setRecurringTransaction}
                   />
                 </div>
               ) : (
@@ -234,6 +240,41 @@ export function TransactionSearch() {
           onClose={() => setEditorId(null)}
         />
       )}
+      {recurringTransaction?.import_batch_id &&
+      recurringTransaction.import_row_id &&
+      recurringTransaction.import_evidence_id &&
+      importEvidenceAccountId(recurringTransaction) ? (
+        <Dialog
+          label="Ustaw jako cykliczną"
+          onClose={() => setRecurringTransaction(null)}
+          panelClassName="card w-full max-w-2xl"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2>Ustaw jako cykliczną</h2>
+              <p className="mt-1 text-sm text-gray-400">
+                Dane wyciągu są tylko dowodem. Data transakcji nie jest terminem
+                harmonogramu.
+              </p>
+            </div>
+            <IconButton
+              icon="close"
+              label="Zamknij"
+              onClick={() => setRecurringTransaction(null)}
+            />
+          </div>
+          <div className="mt-5">
+            <RecurringExpenseProposal
+              batchId={recurringTransaction.import_batch_id}
+              rowId={recurringTransaction.import_row_id}
+              accountId={importEvidenceAccountId(recurringTransaction)!}
+              importEvidenceId={recurringTransaction.import_evidence_id}
+              accounts={accounts.data ?? []}
+              categories={categories.data ?? []}
+            />
+          </div>
+        </Dialog>
+      ) : null}
     </section>
   );
 }

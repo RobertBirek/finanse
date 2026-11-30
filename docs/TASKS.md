@@ -5,6 +5,23 @@ Backlog zadań ze statusami.
 - [x] Pokazać kurs NBP i jego datę w formularzu EUR/USD na dev.
 - [ ] Odebrać zachowanie na dev; produkcja bez zmian.
 
+## Cykliczne wydatki z historii transakcji — 2026-11-30
+
+- [x] Przenieść kwalifikację propozycji do osobnej ikony w
+  `/finances/transactions`, bez rozszerzania menu „Więcej”.
+- [x] Rozdzielić jawny formularz harmonogramu PLN od warunkowego zobowiązania
+  EUR/USD bez kursu, PLN, postings lub automatycznego zapisu.
+- [ ] Odebrać UX na desktopie i telefonie oraz uruchomić właścicielsko
+  izolowane testy PostgreSQL dla importowanego wydatku, dowodu
+  `ImportEvidence.posting_id`, duplikatu i transferu.
+- [x] Dodać zatwierdzony owner-scoped identyfikator dowodu importu, unikalność
+  PostgreSQL i idempotentny endpoint importowy; zwykły POST pozostaje bez zmian.
+- [ ] Uruchomić testy retry i równoległych kart na oficjalnej
+  permit-guarded PostgreSQL CI po osobnej zgodzie na publikację gałęzi.
+- [ ] Rozstrzygnąć politykę dwóch różnych `ImportEvidence` na tym samym
+  rachunku/walucie przed ujednoliceniem podglądu i zapisu; nazwa sprzedawcy nie
+  jest dowodem tożsamości.
+
 ## Warunkowe zobowiązania walutowe — 2026-11-28
 
 - [x] Dodać deklarację cyklicznej kwoty native-currency z podstawowym i

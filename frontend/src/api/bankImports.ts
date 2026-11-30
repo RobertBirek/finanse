@@ -187,11 +187,22 @@ export interface RecurrenceEvidence {
   currency: ImportCurrency;
 }
 
+export interface ExistingConditionalObligation {
+  id: string;
+  name: string;
+  cadence: "monthly" | "annual";
+  due_day: number;
+  primary_amount_minor: number;
+  primary_currency: ImportCurrency;
+}
+
 export interface RecurringExpenseProposalResponse {
   status: "proposed" | "blocked" | "uncertain";
   reason: string | null;
   proposal: RecurringExpenseProposal | null;
   evidence: RecurrenceEvidence[];
+  existing_conditional_obligations: ExistingConditionalObligation[];
+  existing_conditional_obligation_snapshot: string | null;
 }
 
 export interface SettlementRow {
