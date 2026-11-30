@@ -80,6 +80,7 @@ async def _statement_source(
     reference: str,
     ordinal: int,
     description: str = "Synthetic streaming subscription",
+    currency: str = "PLN",
 ) -> tuple[ImportSource, ImportRow]:
     """Persist a complete, current synthetic statement source and its posted expense row."""
     raw = f"synthetic-recurring-{reference}".encode()
@@ -107,7 +108,7 @@ async def _statement_source(
             "description": description,
             "amount": -4900,
             "fee": 0,
-            "currency": "PLN",
+            "currency": currency,
             "state": "posted",
             "balance_after": None,
             "bank_reference": reference,
@@ -121,7 +122,7 @@ async def _statement_source(
         kind="statement",
         bank=bank,
         account_reference=account_reference,
-        currency="PLN",
+        currency=currency,
         layout="velo_account_v1",
         parser_version="synthetic-v1",
         processing_state="ready",
@@ -168,10 +169,11 @@ async def _recurring_case(
     first_history_description: str = "Synthetic streaming subscription",
     history_observations: tuple[tuple[date, str], ...] | None = None,
     current_booking_date: date = date(2026, 3, 5),
+    currency: str = "PLN",
 ) -> tuple[ImportBatch, uuid.UUID, ImportRow]:
     """Seed three complete monthly observations, with two committed history rows."""
     account = await create_account(
-        db, owner, AccountCreate(name="Synthetic Velo", type="checking", currency="PLN")
+        db, owner, AccountCreate(name="Synthetic Velo", type="checking", currency=currency)
     )
     account.bank_name = "Velo Bank"
     account.iban = "PL61109010140000071219812874"
@@ -193,6 +195,7 @@ async def _recurring_case(
             booking_date=observed_on,
             reference=reference,
             ordinal=ordinal,
+            currency=currency,
             description=(
                 first_history_description if ordinal == 1 else "Synthetic streaming subscription"
             ),
@@ -209,13 +212,15 @@ async def _recurring_case(
                     PostingCreate(
                         account_id=account.id,
                         source_amount=4900,
-                        base_amount_pln=4900,
+                        source_currency=currency,
+                        base_amount_pln=4900 if currency == "PLN" else 19600,
+                        fx_rate=1 if currency == "PLN" else 4,
                         direction="debit",
                     ),
                     PostingCreate(
                         category_id=category.id,
-                        source_amount=4900,
-                        base_amount_pln=4900,
+                        source_amount=4900 if currency == "PLN" else 19600,
+                        base_amount_pln=4900 if currency == "PLN" else 19600,
                         direction="credit",
                     ),
                 ],
@@ -240,7 +245,7 @@ async def _recurring_case(
                     group_id=group.id,
                     bank="velo",
                     account_id=account.id,
-                    currency="PLN",
+                    currency=currency,
                     strong_reference=reference,
                 ),
                 ImportEvidence(
@@ -263,6 +268,7 @@ async def _recurring_case(
         booking_date=current_booking_date,
         reference="stream-2026-03",
         ordinal=len(observations) + 1,
+        currency=currency,
     )
     await db.flush()
     return batch, account.id, current
@@ -503,7 +509,7 @@ async def test_import_confirmation_rejects_a_changed_displayed_obligation(
     db_session: AsyncSession, owner
 ) -> None:
     """Confirmation binds the declaration values the user was shown, not only its UUID."""
-    batch, account_id, current = await _recurring_case(db_session, owner.id)
+    batch, account_id, current = await _recurring_case(db_session, owner.id, currency="EUR")
     fallback = await create_account(
         db_session,
         owner.id,
@@ -519,7 +525,7 @@ async def test_import_confirmation_rejects_a_changed_displayed_obligation(
         due_day=15,
         primary_account_id=account_id,
         primary_amount_minor=4900,
-        primary_currency="PLN",
+        primary_currency="EUR",
         fallback_account_id=fallback.id,
         fallback_amount_minor=None,
         fallback_currency="PLN",
@@ -531,10 +537,9 @@ async def test_import_confirmation_rejects_a_changed_displayed_obligation(
     proposal = await propose_recurring_expense(
         db_session, owner.id, batch.id, current.id, account_id
     )
+    assert proposal.proposal is not None and proposal.proposal.currency == "EUR"
     assert proposal.existing_conditional_obligation_snapshot is not None
-    assert proposal.existing_conditional_obligations == (
-        proposal.existing_conditional_obligations[0],
-    )
+    assert [item.id for item in proposal.existing_conditional_obligations] == [displayed.id]
     evidence = await db_session.scalar(
         select(ImportEvidence)
         .where(ImportEvidence.user_id == owner.id)
@@ -560,7 +565,7 @@ async def test_import_confirmation_rejects_a_changed_displayed_obligation(
                 due_day=16,
                 primary_account_id=account_id,
                 primary_amount_minor=4900,
-                primary_currency="PLN",
+                primary_currency="EUR",
                 fallback_account_id=fallback.id,
                 fallback_currency="PLN",
                 import_evidence_id=evidence.id,
