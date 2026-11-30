@@ -38,7 +38,7 @@ Dostępne komendy (używaj ich zamiast ręcznych poleceń):
 - `/typecheck` — mypy backend + tsc frontend
 - `/migrate` — alembic upgrade head
 - `/migration "opis"` — nowa migracja alembic (autogenerate)
-- `/deploy` — build + deploy docker na produkcję
+- `/deploy` — wersjonowane wydanie produkcyjne po weryfikacji i osobnej zgodzie
 - `/docs` — aktualizacja CHANGELOG/TASKS/JOURNAL po sesji
 
 ## Narzędzia
@@ -94,10 +94,14 @@ Przed każdą sesją **musisz** przeczytać (w tej kolejności):
 - Strony: `frontend/src/pages/`, komponenty: `frontend/src/components/`
 
 ### Workflow
-1. Planuj zmianę → przedstaw plan → zatwierdzenie → implementuj
-2. Testy przed commitem (pytest dla backendu, vitest dla frontendu)
-3. Commit często, małe zmiany
-4. Po każdej sesji aktualizuj CHANGELOG.md, TASKS.md, JOURNAL.md
+1. Przedstaw plan i po zatwierdzeniu koduj w izolowanym worktree, nie w runtime produkcji.
+2. Weryfikuj testami, lintem i kontrolą typów przed commitem. Rób małe commity.
+3. Weryfikuj zmienione funkcje, a zmiany UI także w przeglądarce po zalogowaniu,
+   gdy tego wymagają. CI buduje i sprawdza obrazy na syntetycznych danych.
+4. Zwykłe wydanie wykonuj przez `finanse-release <pełny SHA>` po osobnej
+   zgodzie na dokładną rewizję i obrazy. Dla migracji, zmian infrastruktury
+   lub narzędzi wydania oraz rozbieżności stanu stosuj `/deploy`.
+5. Po każdej sesji aktualizuj CHANGELOG.md, TASKS.md, JOURNAL.md.
 
 ## Środowisko produkcyjne
 
