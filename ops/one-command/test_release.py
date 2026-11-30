@@ -135,6 +135,7 @@ class MigrationReleaseTests(unittest.TestCase):
             call("new-app", "new-head"), call("compat", "new-head"),
         ])
         self.calls.migrate.assert_called_once()
+        self.assertEqual(self.calls.inhibit_restore.call_count, 2)
 
     def test_empty_multiple_or_unknown_schema_blocks_recovery(self):
         self.calls.migrate.side_effect = RuntimeError("migration failed")

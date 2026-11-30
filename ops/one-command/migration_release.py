@@ -61,7 +61,9 @@ def execute_migration(release: MigrationRelease, ops: MigrationOperations) -> No
 
     The caller must keep other writers fenced and hold both locks. The
     migrator witness must prove that no previously submitted migration can
-    still start or run. The runtime callback checks the approved runtime,
+    still start or run. Inhibition must be idempotent so recovery can reapply
+    it after a candidate runtime has been activated. The runtime callback
+    checks the approved runtime,
     updates the pointer if needed, and releases inhibition for that schema.
     The application callback may use only reviewed image pins and Compose.
     The fence callback stops any application writers started during rollout
@@ -84,6 +86,7 @@ def execute_migration(release: MigrationRelease, ops: MigrationOperations) -> No
         try:
             if not ops.migrator_quiescent():
                 raise RecoveryRequired("Migration is still running or its outcome is uncertain")
+            ops.inhibit_restore()
             ops.fence_application()
             observed = ops.read_schema()
             if observed == (release.previous_schema,):
