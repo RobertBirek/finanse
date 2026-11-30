@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
+from migration_operator import Application, run_migration_phase
 from migration_release import (
     ApplicationRecovered,
     MigrationOperations,
@@ -162,3 +163,64 @@ class MigrationReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RecoveryRequired, "Could not verify"):
             execute_migration(self.release, self.operations)
         self.calls.start_and_verify.assert_called_once_with("new-app", "new-head")
+
+class MigrationOperatorTests(unittest.TestCase):
+    def setUp(self):
+        self.release = MigrationRelease("old-head", "new-head", "old", "new", "compat")
+        self.controller = Mock()
+        self.controller.compose.return_value = b"c" * 64 + b"\n"
+        self.apps = {
+            rev: Application(Path(f"/approved/{rev}.yaml"), {service: {"id": rev} for service in release.SERVICES})
+            for rev in ("old", "new", "compat")
+        }
+        self.callbacks = Mock()
+
+    def phase(self):
+        with TemporaryDirectory() as directory:
+            run_migration_phase(
+                self.release, self.controller, {}, self.apps, {},
+                migrator_log=Path(directory) / "migration.log",
+                inhibit_restore=self.callbacks.inhibit,
+                prepare_restore_runtime=self.callbacks.prepare_runtime,
+                fence_application=self.callbacks.fence,
+            )
+
+    def test_interrupted_wait_keeps_writers_fenced_while_same_container_runs(self):
+        self.controller.schema.return_value = "old-head"
+        self.controller.docker.side_effect = [b"new\n", InterruptedError, b"running\n"]
+        with self.assertRaisesRegex(RecoveryRequired, "outcome is uncertain"):
+            self.phase()
+        self.controller.compose.assert_called_once()
+        self.controller.switch.assert_not_called()
+        self.callbacks.inhibit.assert_called_once()
+        self.callbacks.prepare_runtime.assert_not_called()
+        self.controller.docker.assert_called_with("inspect", "--format", "{{.State.Status}}", "c" * 64)
+
+    def test_application_failure_switches_pinned_compatibility_override(self):
+        self.controller.schema.side_effect = ["old-head"] + ["new-head"] * 4
+        self.controller.docker.side_effect = [b"new\n", b"0\n", b"Alembic log", b"exited\n", b"exited\n"]
+        self.controller.wait_smoke.side_effect = [RuntimeError("health"), None]
+        with self.assertRaises(ApplicationRecovered) as outcome:
+            self.phase()
+        self.assertEqual(outcome.exception.revision, "compat")
+        self.assertEqual(self.controller.switch.call_args_list, [
+            call({}, self.apps["new"].override), call({}, self.apps["compat"].override),
+        ])
+        self.controller.compose.assert_called_once()
+        self.callbacks.fence.assert_called_once()
+
+    def test_failed_submission_without_container_id_never_restarts_app(self):
+        self.controller.schema.return_value = "old-head"
+        self.controller.compose.side_effect = InterruptedError
+        with self.assertRaisesRegex(RecoveryRequired, "outcome is uncertain"):
+            self.phase()
+        self.controller.docker.assert_not_called()
+        self.controller.switch.assert_not_called()
+
+    def test_migrator_with_unexpected_image_requires_operator_inspection(self):
+        self.controller.schema.return_value = "old-head"
+        self.controller.docker.return_value = b"different-image\n"
+        with self.assertRaisesRegex(RecoveryRequired, "outcome is uncertain"):
+            self.phase()
+        self.controller.docker.assert_called_once_with("inspect", "--format", "{{.Image}}", "c" * 64)
+        self.controller.switch.assert_not_called()

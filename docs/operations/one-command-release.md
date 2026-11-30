@@ -86,8 +86,10 @@ opóźnienie i zachowaj bramkę.
 Wydania zmieniające schemat korzystają z procedury /deploy. Moduł
 `ops/one-command/migration_release.py` porządkuje kolejność migracji,
 aktywacji zgodnego runtime’u odtwarzania, uruchomienia usług i odzyskania
-aplikacji. Operator przekazuje funkcje z zaakceptowanego skryptu wydania.
-Skrypt odpowiada za blokady, zatrzymanie zapisów, dowód kopii, zgodę na
+aplikacji. Skrypt operatora wywołuje `run_migration_phase` z modułu
+`ops/one-command/migration_operator.py`. Adapter korzysta z operacji istniejącego
+kontrolera Compose, zapisuje pełne ID migratora przed oczekiwaniem i sprawdza
+zgodność jego obrazu z manifestem. Skrypt operatora odpowiada za blokady, zatrzymanie zapisów, dowód kopii, zgodę na
 obrazy i migrację oraz publikację metadanych po weryfikacji usług.
 
 - Po przerwaniu lub błędzie skrypt potwierdza, że migrator zakończył pracę
@@ -102,4 +104,9 @@ obrazy i migrację oraz publikację metadanych po weryfikacji usług.
 
 Testy uruchamia polecenie
 `python3 -B -m unittest discover -s ops/one-command -p test_release.py`.
-Połączenie modułu z produkcyjnym skryptem wydania podlega procedurze /deploy.
+Po sukcesie skrypt operatora publikuje metadane po pozostałych kontrolach.
+Przy `ApplicationRecovered` zapisuje faktyczny wynik odzyskania. Przy
+`RecoveryRequired` zostawia dowody do sprawdzenia. Jeśli Compose przerwał
+przekazanie ID, operator ustala stan migratora z etykiet projektu. Zachowany
+kontener migratora i jego pełne ID ujmuje się w spisie stanu.
+Instalacja adaptera na produkcji podlega procedurze /deploy.
