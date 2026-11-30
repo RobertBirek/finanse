@@ -2,6 +2,114 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-11-30 — Ponawianie zapisu zobowiązania z importu
+
+- Identyczny ładunek ponowienia zachowuje klucz idempotencji. Po zmianie
+  ładunku formularz wysyła nowy klucz; regresja sprawdza oba przypadki.
+- Nieaktualna lista istniejących zobowiązań blokuje zapis do ponownego
+  odczytu. Kwoty na liście są formatowane w walucie źródłowej.
+- Lokalnie: 780 testów frontendu, lint, typy i build; 31 testów backendu
+  bez bazy, Ruff i mypy w wersjach CI, pojedynczy head Alembic `e6f7a8b9c0d1`.
+  Wykonanie integracji PostgreSQL pozostaje bramką CI.
+
+## 2026-11-30 — Cykliczne wydatki z listy transakcji
+
+- Utworzono świeży worktree `feat/transaction-recurring-from-import` od
+  `origin/main` `4ce74a7`; wcześniejsze worktree i ich zmiany pozostały
+  nietknięte. Bez merge, push lub wdrożenia.
+- W `/finances/transactions` akcje „Opis i oznaczenia”, „Zmień kategorie” i
+  „Koryguj daty” nie są już elementami menu „Więcej”. Jednoznaczny wydatek
+  `bank_import` z jednym dowodem wyciągu ma osobną ikonę i modal, którego
+  natywny dialog zatrzymuje focus oraz opisuje, że data transakcji nie jest
+  terminem.
+- Metadane historii przekazują wyłącznie pojedynczy owner-scoped
+  `import_batch_id`/`import_row_id`; niejednoznaczne dowody nie dostają ikony.
+  Detektor nie zalicza bieżącego wiersza drugi raz do historii.
+- PLN prowadzi do ręcznie zatwierdzanego formularza harmonogramu. EUR/USD
+  prowadzi do formularza warunkowego zobowiązania: kwota i rachunek podstawowy
+  pochodzą z wyciągu, termin/warunek/rachunek zapasowy są ręczne, stan warunku
+  jest `unknown`, bez FX, kwoty PLN, postings lub automatycznego harmonogramu.
+- Lokalnie: ukierunkowane Vitest 41/41, test waluty 3/3, ESLint, TypeScript i
+  build przeszły; pytest endpointu propozycji 5/5 i Ruff zmienionych modułów
+  backendu przeszły. Testy PostgreSQL i odbiór responsywnego UI pozostają do
+  osobnego, zatwierdzonego środowiska.
+
+## 2026-11-30 — Review: dowody importu i duplikat zobowiązania warunkowego
+
+- Niezależny review potwierdził dwa problemy: aktywne
+  `ConditionalRecurringObligation` nie blokowało propozycji, a UI wybierało
+  pierwszy debit zamiast rachunku powiązanego z dowodem importu.
+- Odczyt propozycji owner-scoped sprawdza teraz aktywne zobowiązanie warunkowe
+  po obu wariantach rachunek+waluta i zwraca stan niejednoznaczny. Nie próbuje
+  dopasować nazwy ani nie usuwa istniejących guardów źródła/historii.
+- Metadane historii przekazują `import_posting_id` wyłącznie przy jednym
+  dowodzie; UI używa dokładnie tego postingu i nie otworzy modala, gdy go
+  brakuje. Testy obejmują inny debit przed postingiem z dowodu, transfer oraz
+  rzeczywisty payload EUR z `condition_state=unknown`, bez pola PLN.
+- Nowy test PostgreSQL aktywnego zobowiązania warunkowego jest gotowy, lecz
+  lokalny przebieg został zatrzymany przed I/O przez brak prywatnego permitu
+  `ADVISOR_TEST_DB_PERMIT` (9 błędów setupu, nie awaria asercji). Nie
+  uruchamiano CI, bo wymagałoby publikacji gałęzi, której nie zlecono.
+- Po poprawce lokalnie przeszły 780 testów Vitest, ESLint, TypeScript i build;
+  20 testów czystych backendu, Ruff oraz `compileall` również przeszły.
+
+## 2026-11-30 — Review: atomowość zapisu z importu
+
+- Potwierdzono P1: `POST /cashflow/conditional-obligations` wykonuje wyłącznie
+  ogólne sprawdzenie kont i `INSERT`; nie przyjmuje `ImportEvidence` ani klucza
+  idempotencji. Odczytowa deduplikacja propozycji nie jest atomowa z tym
+  zapisem, więc równoległe zakładki mogą utworzyć dwa zobowiązania.
+- Bezpieczna naprawa wymaga osobno zatwierdzonej addytywnej migracji: trwałego,
+  owner-scoped powiązania deklaracji z dokładnym dowodem importu oraz unikalności
+  w bazie. Endpoint specyficzny dla importu powinien pod blokadą sprawdzić
+  aktualny dowód/rachunek, zapisać audytowalnie z `Idempotency-Key` i zwrócić
+  istniejący wynik przy retry; ogólny POST ma pozostać dostępny dla odrębnych
+  legalnych zobowiązań. Nie implementowano migracji ani substytutu opartego na
+  nazwie, kwocie lub blokadzie konta.
+
+## 2026-11-30 — Atomowy zapis zobowiązania z exact ImportEvidence
+
+- Po zatwierdzeniu migracji dodano `e6f7a8b9c0d1`: nullable link
+  `conditional_recurring_obligations.import_evidence_id`, composite FK
+  owner-scoped do `bank_import_evidence` i `UNIQUE(user_id,
+  import_evidence_id)`. Manualne zobowiązania bez dowodu nadal mogą być
+  odrębne; downgrade bierze lock i odmawia, gdy istnieje link.
+- Nowy `POST /cashflow/conditional-obligations/from-import` wymaga
+  `Idempotency-Key`. Pod blokadą dowodu rewaliduje ownera, importowany wydatek,
+  posting, rachunek, native amount oraz walutę, przechowuje receipt i przy
+  retry lub drugim kluczu zwraca istniejącą deklarację. Nie wywołuje ledgeru.
+  Zwykły POST pozostał nietknięty.
+- Historia udostępnia tylko jeden exact `import_evidence_id`; modal EUR/USD
+  używa nowej komendy i zachowuje jeden klucz idempotencji do retry. PLN nadal
+  jest wyłącznie edytowalnym formularzem harmonogramu.
+- Offline: 29 testów kontraktów/migracji, Ruff, `compileall`, `alembic heads`
+  oraz ukierunkowane 34 testy Vitest, ESLint, TypeScript i build przeszły.
+  Test PostgreSQL z retry i dwiema równoległymi sesjami jest dodany, ale
+  lokalny run został zatrzymany przed I/O przez brak `ADVISOR_TEST_DB_PERMIT`;
+  nie omijano guarda ani nie uruchamiano CI/push/deploy.
+
+## 2026-11-30 — Niezależny review atomowego zapisu
+
+- Potwierdzono rozbieżność polityki: podgląd blokuje każde aktywne
+  zobowiązanie na rachunku/walucie, lecz endpoint pozwala na drugi, różny
+  `ImportEvidence`. Nie można bezpiecznie rozstrzygnąć tego po merchant name;
+  wymagane jest wskazanie polityki użytkownika przed zmianą.
+- Potwierdzono brak jawnej weryfikacji `FinancialTransaction.user_id` w
+  endpointcie (powiązania `ImportEvidence` do transakcji/postingu nie są
+  owner-composite). Do dodania są jawne kontrole transaction/posting/account
+  oraz negatywne testy niespójnych FK.
+- Brakuje także pełnych testów HTTP 404/409/422, różnego payloadu dla tego
+  samego klucza, foreign/missing evidence i downgrade/retention migracji.
+  Test PostgreSQL pozostaje poprawnie zablokowany przed I/O bez permitu.
+- Pełny frontend build powtórzono z dłuższym limitem i przeszedł; pełny Vitest
+  780/780, ESLint i TypeScript przeszły wcześniej.
+- Po decyzji użytkownika podgląd przekazuje owner-scoped listę istniejących
+  zobowiązań i digest jej dokładnego składu; formularz wymaga jawnego
+  potwierdzenia. Komenda rewaliduje ten skład atomowo po zablokowaniu dowodu i
+  odmawia `409`, gdy lista się zmieniła. Dodano jawne sprawdzenie ownera
+  transakcji i rachunku postingu. Offline przeszło 30 testów kontraktów/
+  migracji oraz Ruff; test PostgreSQL pozostaje za oficjalnym permitem.
+
 ## 2026-11-29 — Timestamps deklaracji warunkowych
 
 - Po `c3d4e5f6a7b8` dodano addytywną migrację `d4e5f6a7b8c9` z

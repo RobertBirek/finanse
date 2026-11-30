@@ -165,7 +165,13 @@ async def attach_transaction_history_metadata(
     decisions = await ledger_editabilities(db, user_id, transactions)
     import_rows = (
         await db.execute(
-            select(ImportEvidence.transaction_id, ImportEvidence.batch_id)
+            select(
+                ImportEvidence.transaction_id,
+                ImportEvidence.id,
+                ImportEvidence.batch_id,
+                ImportEvidence.row_id,
+                ImportEvidence.posting_id,
+            )
             .where(
                 ImportEvidence.user_id == user_id,
                 ImportEvidence.transaction_id.in_(transaction_ids),
@@ -173,9 +179,13 @@ async def attach_transaction_history_metadata(
             .order_by(ImportEvidence.transaction_id, ImportEvidence.batch_id)
         )
     ).all()
-    batches_by_transaction: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for transaction_id, batch_id in import_rows:
-        batches_by_transaction.setdefault(transaction_id, set()).add(batch_id)
+    imports_by_transaction: dict[
+        uuid.UUID, set[tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]]
+    ] = {}
+    for transaction_id, evidence_id, batch_id, row_id, posting_id in import_rows:
+        imports_by_transaction.setdefault(transaction_id, set()).add(
+            (evidence_id, batch_id, row_id, posting_id)
+        )
     document_rows = (
         await db.execute(
             select(Posting.transaction_id, DocumentPaymentAllocation.financial_document_id)
@@ -194,10 +204,20 @@ async def attach_transaction_history_metadata(
             document_ids.append(document_id)
     for transaction in transactions:
         decision = decisions[transaction.id]
-        batches = batches_by_transaction.get(transaction.id, set())
+        imports = imports_by_transaction.get(transaction.id, set())
+        batches = {batch_id for _, batch_id, _, _ in imports}
         transaction.__dict__["ledger_editable"] = decision.editable
         transaction.__dict__["ledger_lock_reason"] = decision.reason
         transaction.__dict__["import_batch_id"] = next(iter(batches)) if len(batches) == 1 else None
+        transaction.__dict__["import_row_id"] = (
+            next(iter(imports))[2] if len(imports) == 1 else None
+        )
+        transaction.__dict__["import_posting_id"] = (
+            next(iter(imports))[3] if len(imports) == 1 else None
+        )
+        transaction.__dict__["import_evidence_id"] = (
+            next(iter(imports))[0] if len(imports) == 1 else None
+        )
         transaction.__dict__["financial_document_ids"] = documents_by_transaction.get(
             transaction.id, []
         )

@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TransactionSearch } from "./TransactionSearch";
+import { importEvidenceAccountId } from "./transactionImportEvidence";
 import {
   parseSearchAmount,
   transactionSearchParams,
@@ -28,19 +30,22 @@ const transaction = {
   id: "tx1",
   transaction_date: "2026-10-20",
   description: "Zakup kawy",
-  type: "expense",
+  type: "expense" as const,
   source: "manual",
   is_pending: false,
+  project_id: null,
   postings: [
     {
       id: "p1",
+      transaction_id: "tx1",
       account_id: "account1",
       category_id: null,
       source_currency: "EUR",
       source_amount: 12345,
       base_amount_pln: 54321,
       fx_rate: 4.4,
-      direction: "debit",
+      is_budget_impact: true,
+      direction: "debit" as const,
     },
   ],
 };
@@ -55,11 +60,16 @@ function Location() {
   );
 }
 function mount(url = "/finances/transactions") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <MemoryRouter initialEntries={[url]}>
-      <TransactionSearch />
-      <Location />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[url]}>
+        <TransactionSearch />
+        <Location />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 beforeEach(() => {
@@ -108,19 +118,107 @@ describe("search filters and amounts", () => {
   );
 });
 
+describe("import evidence account", () => {
+  it("uses the exact posting recorded in evidence rather than the first debit", () => {
+    expect(
+      importEvidenceAccountId({
+        ...transaction,
+        import_posting_id: "evidence-posting",
+        postings: [
+          {
+            ...transaction.postings[0],
+            id: "other-debit",
+            account_id: "other-account",
+          },
+          {
+            ...transaction.postings[0],
+            id: "evidence-posting",
+            account_id: "account1",
+          },
+        ],
+      }),
+    ).toBe("account1");
+  });
+
+  it("refuses an imported transaction with no exact evidence posting", () => {
+    expect(
+      importEvidenceAccountId({ ...transaction, import_posting_id: "missing" }),
+    ).toBeNull();
+  });
+});
+
 describe("complete transaction history", () => {
-  it("keeps dedicated annotation and category corrections available alongside the editor", () => {
+  it("keeps annotation, category and date corrections out of the transaction-list menu", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Więcej: Zakup kawy" }));
     expect(
-      screen.getByRole("button", { name: "Opis i oznaczenia" }),
-    ).toBeEnabled();
+      screen.queryByRole("button", { name: "Opis i oznaczenia" }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Zmień kategorie" }),
-    ).toBeEnabled();
+      screen.queryByRole("button", { name: "Zmień kategorie" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Koryguj daty" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Edytuj transakcję" }),
     ).toBeEnabled();
+  });
+  it("offers an accessible recurring-schedule modal only for an imported expense with one statement row", () => {
+    hooks.useTransactionSearch.mockImplementation((p) => ({
+      data: {
+        items: [
+          {
+            ...transaction,
+            source: "bank_import",
+            import_batch_id: "batch-1",
+            import_row_id: "row-1",
+            import_posting_id: "p1",
+            import_evidence_id: "evidence-1",
+          },
+        ],
+        total: 1,
+        limit: p.limit,
+        offset: p.offset,
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    }));
+    mount();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ustaw jako cykliczną: Zakup kawy" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Ustaw jako cykliczną" }),
+    ).toHaveTextContent("Data transakcji nie jest terminem harmonogramu");
+  });
+  it("does not offer a recurring schedule for an imported transfer", () => {
+    hooks.useTransactionSearch.mockImplementation((p) => ({
+      data: {
+        items: [
+          {
+            ...transaction,
+            type: "transfer",
+            source: "bank_import",
+            import_batch_id: "batch-1",
+            import_row_id: "row-1",
+            import_posting_id: "p1",
+          },
+        ],
+        total: 1,
+        limit: p.limit,
+        offset: p.offset,
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    }));
+    mount();
+    expect(
+      screen.queryByRole("button", { name: /Ustaw jako cykliczną/ }),
+    ).not.toBeInTheDocument();
   });
   it("submits all filters to the server and resets pagination", () => {
     mount("/finances/transactions?page=3");

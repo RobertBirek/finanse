@@ -112,14 +112,16 @@ def test_populated_conditional_obligation_downgrade_refuses_before_schema_change
     assert ddl == []
 
 
-def test_conditional_obligation_timestamp_migration_is_the_only_alembic_head(monkeypatch) -> None:
+def test_conditional_obligation_timestamp_migration_precedes_import_evidence_head(
+    monkeypatch,
+) -> None:
     """Fails if the obligation table misses inherited Base timestamp columns."""
     backend = Path(__file__).resolve().parents[2]
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "migrations"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["d4e5f6a7b8c9"]
+    assert scripts.get_heads() == ["e6f7a8b9c0d1"]
     path = backend / "migrations/versions/d4e5f6a7b8c9_conditional_obligation_timestamps.py"
     spec = importlib.util.spec_from_file_location("conditional_obligation_timestamps", path)
     migration = importlib.util.module_from_spec(spec)
@@ -142,6 +144,84 @@ def test_conditional_obligation_timestamp_migration_is_the_only_alembic_head(mon
         ("created_at", False, "now()"),
         ("updated_at", False, "now()"),
     ]
+
+
+def test_import_evidence_link_migration_is_the_only_alembic_head(monkeypatch) -> None:
+    """The import link is additive and its DB uniqueness, not a read heuristic, is authoritative."""
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "migrations"))
+    scripts = ScriptDirectory.from_config(config)
+
+    assert scripts.get_heads() == ["e6f7a8b9c0d1"]
+    path = backend / "migrations/versions/e6f7a8b9c0d1_conditional_obligation_import_evidence.py"
+    spec = importlib.util.spec_from_file_location("conditional_obligation_import_evidence", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.down_revision == "d4e5f6a7b8c9"
+
+    calls: list[tuple[str, tuple[object, ...]]] = []
+
+    class Recorder:
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: calls.append((name, args))
+
+    monkeypatch.setattr(migration, "op", Recorder())
+    migration.upgrade()
+
+    assert (
+        "create_unique_constraint",
+        ("uq_bank_import_evidence_owner", "bank_import_evidence", ["id", "user_id"]),
+    ) in calls
+    assert any(
+        name == "add_column"
+        and args[0] == "conditional_recurring_obligations"
+        and args[1].name == "import_evidence_id"
+        and args[1].nullable
+        for name, args in calls
+    )
+    assert (
+        "create_unique_constraint",
+        (
+            "uq_conditional_obligation_owner_import_evidence",
+            "conditional_recurring_obligations",
+            ["user_id", "import_evidence_id"],
+        ),
+    ) in calls
+
+
+def test_import_evidence_link_downgrade_refuses_before_ddl(monkeypatch) -> None:
+    backend = Path(__file__).resolve().parents[2]
+    path = backend / "migrations/versions/e6f7a8b9c0d1_conditional_obligation_import_evidence.py"
+    spec = importlib.util.spec_from_file_location("conditional_obligation_import_evidence", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    queries: list[str] = []
+    ddl: list[str] = []
+
+    class Connection:
+        def execute(self, query):
+            queries.append(str(query))
+
+        def scalar(self, query):
+            queries.append(str(query))
+            return True
+
+    class Recorder:
+        def get_bind(self):
+            return Connection()
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: ddl.append(name)
+
+    monkeypatch.setattr(migration, "op", Recorder())
+
+    with pytest.raises(RuntimeError, match="import-linked"):
+        migration.downgrade()
+
+    assert "ACCESS EXCLUSIVE" in queries[0]
+    assert "import_evidence_id IS NOT NULL" in queries[1]
+    assert ddl == []
 
 
 def test_populated_timestamp_migration_downgrade_refuses_before_schema_changes(monkeypatch) -> None:
@@ -228,6 +308,8 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
     assert migrated["created_at"] is not None
     assert migrated["updated_at"] is not None
 
+    # The current ORM includes import_evidence_id; exercise it only on head.
+    await database.migrate("upgrade", "e6f7a8b9c0d1")
     await database.verify_child()
     engine = create_async_engine(database.url)
     try:
@@ -241,11 +323,13 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
             assert obligation is not None
             assert obligation.created_at is not None
             assert obligation.updated_at is not None
+            assert obligation.import_evidence_id is None
             forecast = await get_cashflow_forecast(session, owner, today=date(2026, 11, 20))
             assert "conditional_obligation_unresolved" in forecast.excluded_obligation_reasons
     finally:
         await engine.dispose()
 
+    await database.migrate("downgrade", "d4e5f6a7b8c9")
     with pytest.raises(RuntimeError, match="conditional recurring obligations"):
         await database.migrate("downgrade", "c3d4e5f6a7b8")
     assert {

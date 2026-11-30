@@ -16,6 +16,8 @@ const paths = {
   theme: "M12 3a9 9 0 1 0 9 9h-9z",
   send: "m3 5 18 7-18 7 3-7zm3 7h15",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  recurring:
+    "M17 2v5h-5M7 22v-5h5M20 11a8 8 0 0 0-13-6L5 7m-1 6a8 8 0 0 0 13 6l2-2",
 } as const;
 
 function ActionIcon({ icon }: { icon: keyof typeof paths }) {

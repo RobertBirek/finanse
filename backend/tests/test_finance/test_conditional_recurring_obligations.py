@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.finance.conditional_recurring_obligations import (
     ConditionalRecurringObligation,
     NativeAmount,
+    existing_obligation_snapshot,
 )
 
 
@@ -37,19 +38,55 @@ def test_create_contract_requires_explicit_due_day_and_preserves_native_account_
     assert obligation.fallback_currency == "PLN"
 
 
+def test_create_from_import_contract_requires_exact_evidence_id() -> None:
+    from app.finance.schemas import ConditionalRecurringObligationFromImportCreate
+
+    evidence_id = "33333333-3333-3333-3333-333333333333"
+    obligation = ConditionalRecurringObligationFromImportCreate(
+        name="Imported subscription",
+        condition_key="subscription_eligible",
+        due_day=15,
+        primary_account_id="11111111-1111-1111-1111-111111111111",
+        primary_amount_minor=2_000,
+        primary_currency="EUR",
+        fallback_account_id="22222222-2222-2222-2222-222222222222",
+        fallback_currency="PLN",
+        import_evidence_id=evidence_id,
+    )
+
+    assert obligation.import_evidence_id.hex == evidence_id.replace("-", "")
+    with pytest.raises(ValidationError):
+        ConditionalRecurringObligationFromImportCreate(
+            name="Imported subscription",
+            condition_key="subscription_eligible",
+            due_day=15,
+            primary_account_id="11111111-1111-1111-1111-111111111111",
+            primary_amount_minor=2_000,
+            primary_currency="EUR",
+            fallback_account_id="22222222-2222-2222-2222-222222222222",
+            fallback_currency="PLN",
+        )
+
+
 @pytest.mark.asyncio
-async def test_account_validation_uses_shared_locks_for_both_owned_variants(
+async def test_account_validation_uses_exclusive_locks_for_both_owned_variants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fails if validation can read currencies while an exclusive account edit is in flight."""
+    """A declaration write must serialize against all writers on its accounts."""
 
     import app.finance.conditional_recurring_obligations as obligations
 
     owner_id, primary_id, fallback_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    captured: list[tuple[uuid.UUID, set[uuid.UUID]]] = []
+    captured: list[tuple[uuid.UUID, set[uuid.UUID], bool]] = []
 
-    async def lock_accounts(_db: object, user_id: uuid.UUID, account_ids: set[uuid.UUID]) -> dict:
-        captured.append((user_id, account_ids))
+    async def lock_accounts(
+        _db: object,
+        user_id: uuid.UUID,
+        account_ids: set[uuid.UUID],
+        *,
+        exclusive: bool = False,
+    ) -> dict:
+        captured.append((user_id, account_ids, exclusive))
         return {
             primary_id: SimpleNamespace(
                 id=primary_id, is_active=True, is_budget_account=True, currency="EUR"
@@ -70,7 +107,30 @@ async def test_account_validation_uses_shared_locks_for_both_owned_variants(
         fallback_currency="PLN",
     )
 
-    assert captured == [(owner_id, {primary_id, fallback_id})]
+    assert captured == [(owner_id, {primary_id, fallback_id}, True)]
+
+
+def test_existing_obligation_snapshot_binds_the_values_shown_for_confirmation() -> None:
+    """A displayed declaration edit must invalidate an old confirmation token."""
+    account_id = uuid.uuid4()
+    record = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Streaming",
+        cadence="monthly",
+        due_day=15,
+        primary_amount_minor=4900,
+        primary_currency="PLN",
+    )
+
+    confirmed = existing_obligation_snapshot(
+        account_id=account_id, currency="PLN", obligations=[record]
+    )
+    record.name = "Streaming premium"
+
+    assert (
+        existing_obligation_snapshot(account_id=account_id, currency="PLN", obligations=[record])
+        != confirmed
+    )
 
 
 def test_create_contract_rejects_missing_or_inferred_due_day() -> None:

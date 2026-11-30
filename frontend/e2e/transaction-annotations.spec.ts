@@ -54,6 +54,18 @@ test("descriptive import edits preserve the original and money, allow free tags,
         return route.fulfill({
           json: { items: [current(), loan], total: 2, limit: 25, offset: 0 },
         });
+      if (path.endsWith(`/transactions/${transaction.id}/editor`))
+        return route.fulfill({
+          json: {
+            transaction: current(),
+            ledger_editable: false,
+            ledger_lock_reason: "Zapis importowany jest chroniony.",
+          },
+        });
+      if (path.endsWith(`/transactions/${transaction.id}`))
+        return route.fulfill({ json: current() });
+      if (path.endsWith("/transactions/loan"))
+        return route.fulfill({ json: loan });
       if (path === `/api/finance/accounts/${account.id}/transactions`)
         return route.fulfill({ json: [current(), loan] });
       if (path.endsWith("/transactions/loan/categorization"))
@@ -81,20 +93,35 @@ test("descriptive import edits preserve the original and money, allow free tags,
       body,
       key: route.request().headers()["idempotency-key"],
     });
-    if (method === "PUT" && path.endsWith("/annotations")) {
+    if (
+      method === "PUT" &&
+      path.endsWith(`/transactions/${transaction.id}/editor`)
+    ) {
+      const input = body.annotations as {
+        display_description: string | null;
+        note: string | null;
+        tags: string[];
+        project_id: string | null;
+      };
       annotations = {
         ...annotations,
-        display_description: body.display_description,
-        note: body.note,
-        tags: body.tags.map((name: string, index: number) => ({
+        display_description: input.display_description,
+        note: input.note,
+        tags: input.tags.map((name: string, index: number) => ({
           id: `tag-${index}`,
           name,
         })),
-        project_id: body.project_id,
-        project_name: body.project_id ? "Remont domu" : null,
+        project_id: input.project_id,
+        project_name: input.project_id ? "Remont domu" : null,
         version: annotations.version + 1,
       };
-      return route.fulfill({ json: annotations });
+      return route.fulfill({
+        json: {
+          transaction: current(),
+          ledger_editable: false,
+          ledger_lock_reason: "Zapis importowany jest chroniony.",
+        },
+      });
     }
     return route.fallback();
   });
@@ -103,11 +130,10 @@ test("descriptive import edits preserve the original and money, allow free tags,
     .getByRole("button", { name: "Więcej: [actual:old] Oryginalny opis banku" })
     .click();
   await page
-    .getByRole("button", { name: "Opis i oznaczenia", exact: true })
-    .first()
+    .getByRole("button", { name: "Edytuj transakcję", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
-    name: "Opis i oznaczenia",
+    name: "Edytuj transakcję",
     exact: true,
   });
   await dialog.getByLabel("Nowy tag", { exact: true }).fill("Anulowany");
@@ -118,8 +144,7 @@ test("descriptive import edits preserve the original and money, allow free tags,
     .getByRole("button", { name: "Więcej: [actual:old] Oryginalny opis banku" })
     .click();
   await page
-    .getByRole("button", { name: "Opis i oznaczenia", exact: true })
-    .first()
+    .getByRole("button", { name: "Edytuj transakcję", exact: true })
     .click();
   await expect(dialog.getByText("Anulowany", { exact: true })).toHaveCount(0);
   await expect(
@@ -148,7 +173,7 @@ test("descriptive import edits preserve the original and money, allow free tags,
     fullPage: true,
   });
   await dialog
-    .getByRole("button", { name: "Zapisz oznaczenia", exact: true })
+    .getByRole("button", { name: "Zapisz zmiany", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
   await expect(
@@ -161,34 +186,43 @@ test("descriptive import edits preserve the original and money, allow free tags,
       .first(),
   ).toBeVisible();
   expect(writes[0].body).toEqual({
-    display_description: "Farba do pokoju",
-    note: "Paragon w segregatorze",
-    tags: ["Remont", "Wakacje"],
-    project_id: "project",
-    expected_version: 0,
-    expected_context_snapshot: "a".repeat(64),
+    expected_updated_at: "",
+    annotations: {
+      display_description: "Farba do pokoju",
+      note: "Paragon w segregatorze",
+      tags: ["Remont", "Wakacje"],
+      project_id: "project",
+      expected_version: 0,
+      expected_context_snapshot: "a".repeat(64),
+    },
   });
   expect(writes[0].key).toBeTruthy();
   expect(transaction.postings[0].id).toBe("p1");
   await page.getByRole("button", { name: "Więcej: Rata pożyczki" }).click();
   await page
+    .getByRole("button", { name: "Szczegóły: Rata pożyczki", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
     .getByRole("button", { name: "Zmień kategorie", exact: true })
-    .first()
     .click();
   await expect(
     page.getByText("Płatność pożyczki jest chroniona.", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Zamknij", exact: true }).click();
   await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Więcej: [actual:old] Oryginalny opis banku" })
     .click();
   await page
-    .getByRole("button", { name: "Opis i oznaczenia", exact: true })
-    .first()
+    .getByRole("button", { name: "Edytuj transakcję", exact: true })
     .click();
   await dialog.getByLabel("Własny opis", { exact: true }).fill("");
   await dialog
-    .getByRole("button", { name: "Zapisz oznaczenia", exact: true })
+    .getByRole("button", { name: "Zapisz zmiany", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
   await expect(

@@ -1,5 +1,6 @@
 """PostgreSQL coverage for read-only recurring-import suggestions."""
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -7,9 +8,16 @@ from datetime import date
 
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.documents.models import Document
+from app.finance.conditional_recurring_obligations import (
+    ConditionalObligationImportError,
+    create,
+    create_from_import,
+    delete,
+    update,
+)
 from app.finance.entities import create_account, create_category
 from app.finance.imports.contracts import StatementRow
 from app.finance.imports.models import (
@@ -23,12 +31,21 @@ from app.finance.imports.models import (
 )
 from app.finance.imports.recurring_proposals import propose_recurring_expense
 from app.finance.models import (
+    ConditionalRecurringObligation,
     FinanceCommandReceipt,
     FinancialTransaction,
     Posting,
     ScheduledFinanceItem,
 )
-from app.finance.schemas import AccountCreate, CategoryCreate, PostingCreate, TransactionCreate
+from app.finance.schemas import (
+    AccountCreate,
+    CategoryCreate,
+    ConditionalRecurringObligationCreate,
+    ConditionalRecurringObligationFromImportCreate,
+    ConditionalRecurringObligationUpdate,
+    PostingCreate,
+    TransactionCreate,
+)
 from app.finance.transactions import create_transaction
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -63,6 +80,7 @@ async def _statement_source(
     reference: str,
     ordinal: int,
     description: str = "Synthetic streaming subscription",
+    currency: str = "PLN",
 ) -> tuple[ImportSource, ImportRow]:
     """Persist a complete, current synthetic statement source and its posted expense row."""
     raw = f"synthetic-recurring-{reference}".encode()
@@ -90,7 +108,7 @@ async def _statement_source(
             "description": description,
             "amount": -4900,
             "fee": 0,
-            "currency": "PLN",
+            "currency": currency,
             "state": "posted",
             "balance_after": None,
             "bank_reference": reference,
@@ -104,7 +122,7 @@ async def _statement_source(
         kind="statement",
         bank=bank,
         account_reference=account_reference,
-        currency="PLN",
+        currency=currency,
         layout="velo_account_v1",
         parser_version="synthetic-v1",
         processing_state="ready",
@@ -151,10 +169,11 @@ async def _recurring_case(
     first_history_description: str = "Synthetic streaming subscription",
     history_observations: tuple[tuple[date, str], ...] | None = None,
     current_booking_date: date = date(2026, 3, 5),
+    currency: str = "PLN",
 ) -> tuple[ImportBatch, uuid.UUID, ImportRow]:
     """Seed three complete monthly observations, with two committed history rows."""
     account = await create_account(
-        db, owner, AccountCreate(name="Synthetic Velo", type="checking", currency="PLN")
+        db, owner, AccountCreate(name="Synthetic Velo", type="checking", currency=currency)
     )
     account.bank_name = "Velo Bank"
     account.iban = "PL61109010140000071219812874"
@@ -176,6 +195,7 @@ async def _recurring_case(
             booking_date=observed_on,
             reference=reference,
             ordinal=ordinal,
+            currency=currency,
             description=(
                 first_history_description if ordinal == 1 else "Synthetic streaming subscription"
             ),
@@ -192,13 +212,15 @@ async def _recurring_case(
                     PostingCreate(
                         account_id=account.id,
                         source_amount=4900,
-                        base_amount_pln=4900,
+                        source_currency=currency,
+                        base_amount_pln=4900 if currency == "PLN" else 19600,
+                        fx_rate=1 if currency == "PLN" else 4,
                         direction="debit",
                     ),
                     PostingCreate(
                         category_id=category.id,
-                        source_amount=4900,
-                        base_amount_pln=4900,
+                        source_amount=4900 if currency == "PLN" else 19600,
+                        base_amount_pln=4900 if currency == "PLN" else 19600,
                         direction="credit",
                     ),
                 ],
@@ -223,7 +245,7 @@ async def _recurring_case(
                     group_id=group.id,
                     bank="velo",
                     account_id=account.id,
-                    currency="PLN",
+                    currency=currency,
                     strong_reference=reference,
                 ),
                 ImportEvidence(
@@ -246,6 +268,7 @@ async def _recurring_case(
         booking_date=current_booking_date,
         reference="stream-2026-03",
         ordinal=len(observations) + 1,
+        currency=currency,
     )
     await db.flush()
     return batch, account.id, current
@@ -270,6 +293,289 @@ async def test_recurring_suggestion_returns_candidate_without_mutating_persisted
     assert response.proposal.amount_minor == -4900
     assert len(response.evidence) == 3
     assert await _counts(db_session) == before
+
+
+async def test_import_conditional_obligation_retries_and_concurrent_cards_share_exact_evidence(
+    db_session: AsyncSession, owner
+) -> None:
+    """PostgreSQL uniqueness, not proposal reads, prevents two concurrent import-card writes."""
+    _batch, account_id, _current = await _recurring_case(db_session, owner.id)
+    evidence = await db_session.scalar(
+        select(ImportEvidence)
+        .where(ImportEvidence.user_id == owner.id)
+        .order_by(ImportEvidence.created_at)
+        .limit(1)
+    )
+    assert evidence is not None
+    fallback = await create_account(
+        db_session,
+        owner.id,
+        AccountCreate(name="Synthetic fallback", type="checking", currency="PLN"),
+    )
+    data = ConditionalRecurringObligationFromImportCreate(
+        name="Imported synthetic subscription",
+        condition_key="synthetic_condition",
+        condition_state="unknown",
+        cadence="monthly",
+        due_day=15,
+        primary_account_id=account_id,
+        primary_amount_minor=4900,
+        primary_currency="PLN",
+        fallback_account_id=fallback.id,
+        fallback_currency="PLN",
+        import_evidence_id=evidence.id,
+    )
+    before = await _counts(db_session)
+    await db_session.commit()
+    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+
+    async def create(key: str):
+        async with sessions() as session:
+            record = await create_from_import(session, owner.id, data, idempotency_key=key)
+            await session.commit()
+            return record.id
+
+    first, second = await asyncio.wait_for(
+        asyncio.gather(create("parallel-import-a"), create("parallel-import-b")), 15
+    )
+    replay = await create("parallel-import-a")
+
+    assert first == second == replay
+    assert (
+        await db_session.scalar(
+            select(func.count())
+            .select_from(ConditionalRecurringObligation)
+            .where(
+                ConditionalRecurringObligation.user_id == owner.id,
+                ConditionalRecurringObligation.import_evidence_id == evidence.id,
+            )
+        )
+    ) == 1
+    assert await _counts(db_session) == before
+
+
+async def test_distinct_import_evidence_concurrently_requires_a_fresh_duplicate_confirmation(
+    db_session: AsyncSession, owner
+) -> None:
+    """A later card cannot reuse an empty duplicate list after another card creates one."""
+    _batch, account_id, _current = await _recurring_case(db_session, owner.id)
+    evidence_ids = list(
+        (
+            await db_session.scalars(
+                select(ImportEvidence.id)
+                .where(ImportEvidence.user_id == owner.id)
+                .order_by(ImportEvidence.created_at)
+                .limit(2)
+            )
+        ).all()
+    )
+    assert len(evidence_ids) == 2
+    fallback = await create_account(
+        db_session,
+        owner.id,
+        AccountCreate(name="Concurrent fallback", type="checking", currency="PLN"),
+    )
+    await db_session.commit()
+    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+
+    async def submit(evidence_id: uuid.UUID, key: str) -> str:
+        async with sessions() as session:
+            try:
+                result = await create_from_import(
+                    session,
+                    owner.id,
+                    ConditionalRecurringObligationFromImportCreate(
+                        name=f"Imported {key}",
+                        condition_key=key,
+                        due_day=15,
+                        primary_account_id=account_id,
+                        primary_amount_minor=4900,
+                        primary_currency="PLN",
+                        fallback_account_id=fallback.id,
+                        fallback_currency="PLN",
+                        import_evidence_id=evidence_id,
+                    ),
+                    idempotency_key=key,
+                )
+                await session.commit()
+                return str(result.id)
+            except ConditionalObligationImportError as error:
+                await session.rollback()
+                return error.code
+
+    outcomes = await asyncio.wait_for(
+        asyncio.gather(
+            submit(evidence_ids[0], "separate-evidence-a"),
+            submit(evidence_ids[1], "separate-evidence-b"),
+        ),
+        15,
+    )
+
+    assert outcomes.count("existing_obligations_confirmation_stale") == 1
+    assert (
+        await db_session.scalar(
+            select(func.count())
+            .select_from(ConditionalRecurringObligation)
+            .where(ConditionalRecurringObligation.user_id == owner.id)
+        )
+    ) == 1
+
+
+async def test_ordinary_create_update_and_delete_complete_without_a_deadlock(
+    db_session: AsyncSession, owner
+) -> None:
+    """All ordinary declaration mutations share the owner/resource lock discipline."""
+    _batch, account_id, _current = await _recurring_case(db_session, owner.id)
+    fallback = await create_account(
+        db_session,
+        owner.id,
+        AccountCreate(name="Ordinary concurrent fallback", type="checking", currency="PLN"),
+    )
+
+    def payload(name: str) -> ConditionalRecurringObligationCreate:
+        return ConditionalRecurringObligationCreate(
+            name=name,
+            condition_key=name,
+            due_day=15,
+            primary_account_id=account_id,
+            primary_amount_minor=4900,
+            primary_currency="PLN",
+            fallback_account_id=fallback.id,
+            fallback_currency="PLN",
+        )
+
+    edited = await create(db_session, owner.id, payload("Edited"))
+    removable = await create(db_session, owner.id, payload("Removed"))
+    await db_session.commit()
+    sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+
+    async def create_in_own_session() -> uuid.UUID:
+        async with sessions() as session:
+            result = await create(session, owner.id, payload("Created concurrently"))
+            await session.commit()
+            return result.id
+
+    async def update_in_own_session() -> uuid.UUID:
+        async with sessions() as session:
+            result = await update(
+                session,
+                owner.id,
+                edited.id,
+                ConditionalRecurringObligationUpdate(name="Edited concurrently"),
+            )
+            assert result is not None
+            await session.commit()
+            return result.id
+
+    async def delete_in_own_session() -> bool:
+        async with sessions() as session:
+            result = await delete(session, owner.id, removable.id)
+            await session.commit()
+            return result
+
+    created_id, edited_id, deleted = await asyncio.wait_for(
+        asyncio.gather(create_in_own_session(), update_in_own_session(), delete_in_own_session()),
+        15,
+    )
+
+    assert edited_id == edited.id
+    assert deleted is True
+    assert (
+        await db_session.scalar(
+            select(ConditionalRecurringObligation)
+            .where(ConditionalRecurringObligation.id == removable.id)
+            .execution_options(populate_existing=True)
+        )
+        is None
+    )
+    persisted_edited = await db_session.scalar(
+        select(ConditionalRecurringObligation)
+        .where(ConditionalRecurringObligation.id == edited.id)
+        .execution_options(populate_existing=True)
+    )
+    assert persisted_edited is not None
+    assert persisted_edited.name == "Edited concurrently"
+    assert (
+        await db_session.scalar(
+            select(ConditionalRecurringObligation)
+            .where(ConditionalRecurringObligation.id == created_id)
+            .execution_options(populate_existing=True)
+        )
+        is not None
+    )
+
+
+async def test_import_confirmation_rejects_a_changed_displayed_obligation(
+    db_session: AsyncSession, owner
+) -> None:
+    """Confirmation binds the declaration values the user was shown, not only its UUID."""
+    batch, account_id, current = await _recurring_case(db_session, owner.id, currency="EUR")
+    fallback = await create_account(
+        db_session,
+        owner.id,
+        AccountCreate(name="Snapshot fallback", type="checking", currency="PLN"),
+    )
+    displayed = ConditionalRecurringObligation(
+        user_id=owner.id,
+        name="Displayed obligation",
+        condition_key="displayed",
+        condition_state="unknown",
+        cadence="monthly",
+        due_month=None,
+        due_day=15,
+        primary_account_id=account_id,
+        primary_amount_minor=4900,
+        primary_currency="EUR",
+        fallback_account_id=fallback.id,
+        fallback_amount_minor=None,
+        fallback_currency="PLN",
+        is_active=True,
+    )
+    db_session.add(displayed)
+    await db_session.flush()
+
+    proposal = await propose_recurring_expense(
+        db_session, owner.id, batch.id, current.id, account_id
+    )
+    assert proposal.proposal is not None and proposal.proposal.currency == "EUR"
+    assert proposal.existing_conditional_obligation_snapshot is not None
+    assert [item.id for item in proposal.existing_conditional_obligations] == [displayed.id]
+    evidence = await db_session.scalar(
+        select(ImportEvidence)
+        .where(ImportEvidence.user_id == owner.id)
+        .order_by(ImportEvidence.created_at)
+        .limit(1)
+    )
+    assert evidence is not None
+    changed = await update(
+        db_session,
+        owner.id,
+        displayed.id,
+        ConditionalRecurringObligationUpdate(name="Changed after confirmation"),
+    )
+    assert changed is not None
+
+    with pytest.raises(ConditionalObligationImportError) as raised:
+        await create_from_import(
+            db_session,
+            owner.id,
+            ConditionalRecurringObligationFromImportCreate(
+                name="New imported obligation",
+                condition_key="new_import",
+                due_day=16,
+                primary_account_id=account_id,
+                primary_amount_minor=4900,
+                primary_currency="EUR",
+                fallback_account_id=fallback.id,
+                fallback_currency="PLN",
+                import_evidence_id=evidence.id,
+                existing_obligation_ids=[displayed.id],
+                existing_obligation_snapshot=proposal.existing_conditional_obligation_snapshot,
+            ),
+            idempotency_key="changed-visible-obligation",
+        )
+
+    assert raised.value.code == "existing_obligations_confirmation_stale"
 
 
 async def test_recurring_suggestion_keeps_read_only_evidence_when_unrelated_schedule_identity_is_unknown(
@@ -331,6 +637,48 @@ async def test_recurring_suggestion_keeps_read_only_evidence_when_unrelated_sche
     assert response.reason == "existing_schedule_identity_uncertain"
     assert response.proposal is None
     assert len(response.evidence) == 3
+    assert await _counts(db_session) == before
+
+
+async def test_pln_recurring_suggestion_does_not_require_foreign_obligation_confirmation(
+    db_session: AsyncSession, owner
+) -> None:
+    """Conditional-obligation confirmation applies to the foreign-currency creation flow."""
+    batch, account_id, current = await _recurring_case(db_session, owner.id)
+    fallback = await create_account(
+        db_session,
+        owner.id,
+        AccountCreate(name="Synthetic fallback", type="checking", currency="PLN"),
+    )
+    db_session.add(
+        ConditionalRecurringObligation(
+            user_id=owner.id,
+            name="Other conditional payment",
+            condition_key="synthetic_condition",
+            condition_state="unknown",
+            cadence="monthly",
+            due_month=None,
+            due_day=5,
+            primary_account_id=account_id,
+            primary_amount_minor=4900,
+            primary_currency="PLN",
+            fallback_account_id=fallback.id,
+            fallback_amount_minor=None,
+            fallback_currency="PLN",
+            is_active=True,
+        )
+    )
+    await db_session.flush()
+    before = await _counts(db_session)
+
+    response = await propose_recurring_expense(
+        db_session, owner.id, batch.id, current.id, account_id
+    )
+
+    assert response.status == "proposed"
+    assert response.proposal is not None
+    assert response.existing_conditional_obligations == ()
+    assert response.existing_conditional_obligation_snapshot is None
     assert await _counts(db_session) == before
 
 
