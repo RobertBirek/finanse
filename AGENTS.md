@@ -40,16 +40,20 @@ Usługi na sieci `proxy` (external) dostępne przez npmplus. Postgres, Redis, St
 
 ## Workflow wydania
 
-- Pracuj w izolowanej gałęzi lub worktree. GitHub Actions na `main` buduje obrazy,
-  sprawdza je na syntetycznej bazie i kolejce, w tym po zalogowaniu w przeglądarce,
-  a następnie publikuje pakiet dla dokładnej rewizji. Stały podgląd dev nie jest
-  częścią bramki wydania po uruchomieniu tej ścieżki.
-- Zwykłe wydanie aplikacji przeprowadza zaufane polecenie `finanse-release`
-  na hoście produkcji, po jednej zgodzie na dokładną rewizję i obrazy.
-  Migracje, zmiany infrastruktury, narzędzi wydania i niezgodność z zatwierdzonym
-  spisem przechodzą osobną procedurę `/deploy`. Sam merge nie uruchamia produkcji.
-- Do czasu odbioru nowej ścieżki obowiązuje bieżący proces produkcji.
-  Przełączenie stałego dev następuje po zaliczonym pierwszym wydaniu i nie usuwa danych.
+1. Koduj w izolowanej gałęzi lub worktree, zachowując niezależne zmiany.
+   Uruchom testy odpowiednie dla zakresu, lint, kontrolę typów i build.
+2. GitHub Actions dla chronionego `main` buduje i sprawdza obrazy na
+   syntetycznej bazie oraz kolejce, w tym w przeglądarce po zalogowaniu,
+   a następnie publikuje pakiet dla dokładnej rewizji. Zweryfikuj zmienione
+   funkcje i zapisz wyniki oraz tożsamość sprawdzonego artefaktu.
+3. Zwykłe wydanie aplikacji przeprowadź przez `finanse-release <pełny SHA>`
+   po osobnej zgodzie na dokładną rewizję i obrazy. Migracje, zmiany
+   infrastruktury lub narzędzi wydania oraz niezgodność z zatwierdzonym
+   spisem wymagają procedury `/deploy`. Merge ani push nie uruchamiają
+   produkcji. Same zmiany dokumentacji nie wymagają wdrożenia aplikacji.
+
+Stałe środowisko `dev.finanse.birek.online` usunięto. Aktualna procedura
+wydania znajduje się w `docs/operations/one-command-release.md` na `main`.
 
 ## Finanse — zasady nienaruszalne
 

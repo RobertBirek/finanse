@@ -5,13 +5,17 @@ description: Przygotuj wersjonowany release i wdróż wyłącznie po zgodzie uż
 Produkcja: `https://finanse.birek.online`, VPS Docker Compose. Nie migruj do Cloudflare.
 
 Dla zwykłych zmian aplikacji używaj zainstalowanego `finanse-release <pełny SHA>`.
-Pakiet z zaliczonego CI na `main` zastępuje stały podgląd dev po wdrożeniu nowej
-ścieżki. Potwierdzenie pełnego SHA zatwierdza dokładne obrazy, odczyty produkcji,
-kopię wraz z próbą odtworzenia, wdrożenie i ewentualny rollback aplikacji.
+Kontroler sprawdza pakiet z zaliczonego pushu do chronionego `main`.
+Potwierdzenie pełnego SHA zatwierdza dokładne obrazy, odczyty produkcji,
+kopię z próbą odtworzenia, wdrożenie i ewentualny rollback aplikacji.
+Stałe środowisko dev zostało usunięte.
+Zmiany UI sprawdzaj w przeglądarce, po zalogowaniu, jeśli jest to wymagane,
+na syntetycznych danych. Same zmiany dokumentacji nie wymagają wdrożenia aplikacji.
+
 [Instalacja i odbiór](../../docs/operations/one-command-release.md).
 
-Poniższa procedura obowiązuje przy migracjach, zmianach infrastruktury lub
-narzędzi wydania, rozbieżności stanu oraz przed odbiorem nowej ścieżki.
+Poniższa procedura obowiązuje dla migracji, zmian infrastruktury lub narzędzi
+wydania oraz rozbieżności z zatwierdzonym stanem produkcji.
 
 1. Przed wdrożeniem przeczytaj `docs/operations/backup-restore.md`, sekcję
    „Versioned Application Releases And Rollback”, oraz prywatne metadane
@@ -86,6 +90,8 @@ narzędzi wydania, rozbieżności stanu oraz przed odbiorem nowej ścieżki.
    obrazy, override i schemat rollbacku z próbą; rozbieżność oznacza STOP.
    Nie uruchamiaj importów, migracji ani napraw historycznych transakcji jako
     niejawnego kroku deployu.
+   Dla migracji harmonogramów sprawdź
+   [warunki rollbacku aplikacji](../../docs/operations/recurring-rollback-compat.md).
 5. Stosuj pełną listę Compose: bazowy `/docker/finanse/compose.yaml`,
    `/docker/finanse/compose.prod.yaml` oraz zatwierdzony `compose.release.yaml`,
    z istniejącym plikiem środowiska. Używaj `up -d --no-deps --no-build` tylko
