@@ -263,10 +263,6 @@ async def propose_recurring_expense(
         .scalars()
         .all()
     )
-    active_conditional_obligations = await existing_obligations_for_account_currency(
-        db, owner, account_id, current.currency
-    )
-
     merchant = _merchant_key(current.description)
     # PostgreSQL's normalize/lower expression below is only relied on for an
     # ASCII canonical key. For any other key we cannot prove parity with Python
@@ -368,7 +364,12 @@ async def propose_recurring_expense(
             RecurrenceAnalysis(status="uncertain", reason=reason, evidence=analysis.evidence)
         )
     response = proposal_response(analysis)
-    if analysis.status == "proposed" and active_conditional_obligations:
+    if analysis.status != "proposed" or current.currency not in {"EUR", "USD"}:
+        return response
+    active_conditional_obligations = await existing_obligations_for_account_currency(
+        db, owner, account_id, current.currency
+    )
+    if active_conditional_obligations:
         return response.model_copy(
             update={
                 "existing_conditional_obligations": tuple(
