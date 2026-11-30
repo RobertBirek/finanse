@@ -80,3 +80,26 @@ Zaliczenie obejmuje trzy kolejne zwykłe wydania, każde z jedną zgodą i bez
 ręcznych kroków pomiędzy zgodą a obserwacją produkcji. Cel to 15 minut od
 zgody. Czas CI licz oddzielnie. Jeśli dłużej trwa kopia lub test, odnotuj
 opóźnienie i zachowaj bramkę.
+
+## Wydanie z migracją i odzyskiwanie aplikacji
+
+Wydania zmieniające schemat korzystają z procedury /deploy. Moduł
+`ops/one-command/migration_release.py` porządkuje kolejność migracji,
+aktywacji zgodnego runtime’u odtwarzania, uruchomienia usług i odzyskania
+aplikacji. Operator przekazuje funkcje z zaakceptowanego skryptu wydania.
+Skrypt odpowiada za blokady, zatrzymanie zapisów, dowód kopii, zgodę na
+obrazy i migrację oraz publikację metadanych po weryfikacji usług.
+
+- Po przerwaniu lub błędzie skrypt potwierdza, że migrator zakończył pracę
+  i nie może już wystartować. Następnie odcina zapisy aplikacji i odczytuje
+  wszystkie wiersze tabeli `alembic_version`.
+- Przy dokładnie jednym wierszu skrypt wybiera zatwierdzony obraz dla
+  odczytanego schematu. Przy schemacie sprzed migracji to poprzednia
+  aplikacja. Przy schemacie docelowym to sprawdzony obraz zgodności.
+- Gdy stan migratora albo schemat są nieznane, operator zachowuje blokadę
+  odtwarzania i weryfikuje stan. Ścieżka odzyskiwania uruchamia
+  wyłącznie aplikację zgodną z istniejącym schematem i nie ponawia migracji.
+
+Testy uruchamia polecenie
+`python3 -B -m unittest discover -s ops/one-command -p test_release.py`.
+Połączenie modułu z produkcyjnym skryptem wydania podlega procedurze /deploy.

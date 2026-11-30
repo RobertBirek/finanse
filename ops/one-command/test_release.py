@@ -7,7 +7,15 @@ import tarfile
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
+
+from migration_release import (
+    ApplicationRecovered,
+    MigrationOperations,
+    MigrationRelease,
+    RecoveryRequired,
+    execute_migration,
+)
 
 loader = importlib.machinery.SourceFileLoader("finanse_release", str(Path(__file__).with_name("finanse-release")))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -76,3 +84,80 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "rollback image changed"):
                 release.restore_application({}, "/exact/old.yaml", old, stable)
             compose.assert_not_called()
+
+
+
+class MigrationReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.release = MigrationRelease("old-head", "new-head", "old-app", "new-app", "compat")
+        self.calls = Mock()
+        self.calls.read_schema.return_value = ("old-head",)
+        self.calls.migrator_quiescent.return_value = True
+        self.operations = MigrationOperations(
+            **{name: getattr(self.calls, name) for name in MigrationOperations.__dataclass_fields__}
+        )
+
+    def test_success_activates_compatible_restore_runtime_before_switch(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",), ("new-head",)]
+        execute_migration(self.release, self.operations)
+        self.assertEqual(self.calls.mock_calls, [
+            call.migrator_quiescent(), call.read_schema(), call.inhibit_restore(),
+            call.migrate("new-head"), call.migrator_quiescent(), call.read_schema(),
+            call.prepare_restore_runtime("new-head"), call.start_and_verify("new-app", "new-head"),
+            call.read_schema(),
+        ])
+
+    def test_interrupt_while_migrator_can_still_run_keeps_services_fenced(self):
+        self.calls.migrate.side_effect = InterruptedError
+        self.calls.migrator_quiescent.side_effect = [True, False]
+        with self.assertRaisesRegex(RecoveryRequired, "still running"):
+            execute_migration(self.release, self.operations)
+        self.calls.inhibit_restore.assert_called_once()
+        self.calls.prepare_restore_runtime.assert_not_called()
+        self.calls.start_and_verify.assert_not_called()
+        self.calls.fence_application.assert_not_called()
+
+    def test_failed_migration_uses_previous_app_only_if_schema_is_still_old(self):
+        self.calls.migrate.side_effect = RuntimeError("migration failed")
+        with self.assertRaises(ApplicationRecovered) as result:
+            execute_migration(self.release, self.operations)
+        self.assertEqual(result.exception.revision, "old-app")
+        self.calls.start_and_verify.assert_called_once_with("old-app", "old-head")
+        self.calls.migrate.assert_called_once()
+
+    def test_failed_rollout_uses_compatibility_app_without_repeating_migration(self):
+        self.calls.read_schema.side_effect = [("old-head",)] + [("new-head",)] * 4
+        self.calls.start_and_verify.side_effect = [RuntimeError("health failed"), None]
+        with self.assertRaises(ApplicationRecovered) as result:
+            execute_migration(self.release, self.operations)
+        self.assertEqual(result.exception.schema, "new-head")
+        self.assertEqual(self.calls.start_and_verify.call_args_list, [
+            call("new-app", "new-head"), call("compat", "new-head"),
+        ])
+        self.calls.migrate.assert_called_once()
+
+    def test_empty_multiple_or_unknown_schema_blocks_recovery(self):
+        self.calls.migrate.side_effect = RuntimeError("migration failed")
+        for observed in ((), ("old-head", "new-head"), ("unknown",)):
+            with self.subTest(observed=observed):
+                self.calls.read_schema.side_effect = [("old-head",), observed]
+                with self.assertRaisesRegex(RecoveryRequired, "No approved app"):
+                    execute_migration(self.release, self.operations)
+        self.calls.start_and_verify.assert_not_called()
+        self.calls.prepare_restore_runtime.assert_not_called()
+
+    def test_failed_recovery_runtime_check_prevents_starting_compatibility_app(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.migrate.side_effect = RuntimeError("migration process failed after commit")
+        self.calls.prepare_restore_runtime.side_effect = RuntimeError("restore pin drift")
+        with self.assertRaisesRegex(RecoveryRequired, "Could not verify"):
+            execute_migration(self.release, self.operations)
+        self.calls.start_and_verify.assert_not_called()
+
+    def test_failure_to_fence_candidate_prevents_compatibility_switch(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.start_and_verify.side_effect = RuntimeError("health failed")
+        self.calls.fence_application.side_effect = RuntimeError("backend still writing")
+        with self.assertRaisesRegex(RecoveryRequired, "Could not verify"):
+            execute_migration(self.release, self.operations)
+        self.calls.start_and_verify.assert_called_once_with("new-app", "new-head")
