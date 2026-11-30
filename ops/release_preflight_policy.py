@@ -35,7 +35,12 @@ REVIEWED_NODE_CI_TRANSITION = (
     "15a67462ad13053766cc1359dc11142fc40a245c",
     "0ed9e79f0ab37b7163481e0fa1db1c99a6a3c9ef2f20214c18b7544bfda71ebe",
 )
-TOOLING_PATHS = CHECKER_SOURCE_PATHS | {".opencode/command/deploy.md", NODE_CI_PATH}
+TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
+    ".opencode/command/deploy.md",
+    ".opencode/agent/personal-advisor.md",
+    "AGENTS.md",
+    NODE_CI_PATH,
+}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 APP_GATES = (
     "approval",
