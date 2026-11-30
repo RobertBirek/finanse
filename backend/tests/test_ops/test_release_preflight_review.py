@@ -144,6 +144,27 @@ def test_unknown_ops_stays_blocked_without_scope():
     assert result.reason_codes == ("unknown_change_scope",)
 
 
+@pytest.mark.parametrize("path", ["AGENTS.md", ".opencode/agent/personal-advisor.md"])
+def test_agent_instructions_require_exact_review_proof(source, path):
+    policy = module("release_preflight_policy")
+    source.write(path, b"# Baseline instructions\n")
+    source.base = source.commit()
+    source.write(path, b"# Updated instructions\n")
+    source.candidate = source.commit()
+    source.baselines = dict.fromkeys(source.baselines, source.base)
+    changes = dict.fromkeys(source.baselines, (path,))
+
+    assert policy.classify(facts(policy, changes, source=source)).reason_codes == (
+        "unknown_change_scope",
+    )
+    scope = source.verify()
+    result = policy.classify(facts(policy, changes, scope, source))
+    assert result.action == "no_rollout"
+    assert "approved_tooling_review" in result.required_gates
+    incomplete = replace(scope, changes=scope.changes[:-1])
+    assert policy.classify(facts(policy, changes, incomplete, source)).action == "blocked"
+
+
 def _node_ci_change(policy, service="backend"):
     return policy.SourceChange(
         service,
