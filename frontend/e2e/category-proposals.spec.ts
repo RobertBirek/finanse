@@ -317,7 +317,9 @@ for (const width of [375, 1440]) {
       .getByRole("button", { name: /^Więcej:/ })
       .first()
       .click();
+    await page.getByRole("button", { name: /^Szczegóły:/ }).click();
     await page
+      .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
       .getByRole("button", { name: "Zmień kategorie", exact: true })
       .click();
     const dialog = page.getByRole("dialog", {
@@ -327,6 +329,10 @@ for (const width of [375, 1440]) {
     await dialog.getByRole("button", { name: "Sprawdź podział" }).click();
     await dialog.getByRole("button", { name: "Zatwierdź podział" }).click();
     await expect(dialog).toHaveCount(0);
+    await page
+      .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+      .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+      .click();
     await expect(
       page.getByText("Ręcznie zatwierdzona kategoria"),
     ).toBeVisible();

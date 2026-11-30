@@ -308,6 +308,8 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
     assert migrated["created_at"] is not None
     assert migrated["updated_at"] is not None
 
+    # The current ORM includes import_evidence_id; exercise it only on head.
+    await database.migrate("upgrade", "e6f7a8b9c0d1")
     await database.verify_child()
     engine = create_async_engine(database.url)
     try:
@@ -321,11 +323,13 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
             assert obligation is not None
             assert obligation.created_at is not None
             assert obligation.updated_at is not None
+            assert obligation.import_evidence_id is None
             forecast = await get_cashflow_forecast(session, owner, today=date(2026, 11, 20))
             assert "conditional_obligation_unresolved" in forecast.excluded_obligation_reasons
     finally:
         await engine.dispose()
 
+    await database.migrate("downgrade", "d4e5f6a7b8c9")
     with pytest.raises(RuntimeError, match="conditional recurring obligations"):
         await database.migrate("downgrade", "c3d4e5f6a7b8")
     assert {

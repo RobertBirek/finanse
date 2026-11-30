@@ -105,6 +105,10 @@ test("reviewed imported expense category changes without editing payment, while 
         return route.fulfill({
           json: { items: [current(), loan], total: 2, limit: 25, offset: 0 },
         });
+      if (path === `/api/finance/transactions/${transaction.id}`)
+        return route.fulfill({ json: current() });
+      if (path === "/api/finance/transactions/loan")
+        return route.fulfill({ json: loan });
       if (path === "/api/finance/category-summary")
         return route.fulfill({
           json: {
@@ -149,8 +153,14 @@ test("reviewed imported expense category changes without editing payment, while 
     .getByRole("button", { name: "Więcej: [actual:old] Historyczny zakup" })
     .click();
   await page
+    .getByRole("button", {
+      name: "Szczegóły: [actual:old] Historyczny zakup",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
     .getByRole("button", { name: "Zmień kategorie", exact: true })
-    .first()
     .click();
   const dialog = page.getByRole("dialog", { name: "Kategorie wydatku" });
   await dialog
@@ -174,6 +184,10 @@ test("reviewed imported expense category changes without editing payment, while 
   });
   await dialog.getByRole("button", { name: "Zatwierdź podział" }).click();
   await expect(dialog).toHaveCount(0);
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
   expect(writes[1].key).toBeTruthy();
   expect(writes[1].body).toEqual({
     expected_version: 0,
@@ -184,8 +198,11 @@ test("reviewed imported expense category changes without editing payment, while 
   expect(payment.id).toBe("p1");
   await page.getByRole("button", { name: "Więcej: Płatność pożyczki" }).click();
   await page
+    .getByRole("button", { name: "Szczegóły: Płatność pożyczki", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
     .getByRole("button", { name: "Zmień kategorie", exact: true })
-    .first()
     .click();
   await expect(
     dialog.getByText("Płatność pożyczki jest chroniona."),
@@ -194,6 +211,10 @@ test("reviewed imported expense category changes without editing payment, while 
     dialog.getByRole("button", { name: "Sprawdź podział" }),
   ).toHaveCount(0);
   await dialog.getByRole("button", { name: "Zamknij", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
   await page.goto("/finances/reports?month=2&year=2026");
   await expect(
     page.getByText("100,00 PLN", { exact: true }).first(),

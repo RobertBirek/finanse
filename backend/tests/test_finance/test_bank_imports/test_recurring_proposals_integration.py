@@ -635,10 +635,10 @@ async def test_recurring_suggestion_keeps_read_only_evidence_when_unrelated_sche
     assert await _counts(db_session) == before
 
 
-async def test_recurring_suggestion_does_not_propose_when_matching_account_has_active_conditional_obligation(
+async def test_pln_recurring_suggestion_does_not_require_foreign_obligation_confirmation(
     db_session: AsyncSession, owner
 ) -> None:
-    """A native-currency conditional obligation is an existing plan, never a new-safe candidate."""
+    """Conditional-obligation confirmation applies to the foreign-currency creation flow."""
     batch, account_id, current = await _recurring_case(db_session, owner.id)
     fallback = await create_account(
         db_session,
@@ -670,9 +670,10 @@ async def test_recurring_suggestion_does_not_propose_when_matching_account_has_a
         db_session, owner.id, batch.id, current.id, account_id
     )
 
-    assert response.status == "uncertain"
-    assert response.reason == "existing_conditional_obligation_identity_uncertain"
-    assert response.proposal is None
+    assert response.status == "proposed"
+    assert response.proposal is not None
+    assert response.existing_conditional_obligations == ()
+    assert response.existing_conditional_obligation_snapshot is None
     assert await _counts(db_session) == before
 
 

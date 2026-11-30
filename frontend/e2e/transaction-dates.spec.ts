@@ -45,8 +45,8 @@ async function dateFixture(page: Page) {
       return route.fulfill({ status: 201, json: current });
     }
     if (
-      method === "PATCH" &&
-      path === "/api/finance/transactions/synthetic-date-txn/dates"
+      method === "PUT" &&
+      path === "/api/finance/transactions/synthetic-date-txn/editor"
     ) {
       writes.push({ path, data: route.request().postDataJSON() });
       return route.fulfill({
@@ -63,6 +63,7 @@ async function dateFixture(page: Page) {
       return route.fulfill({ json: [bank] });
     if (path === "/api/finance/categories")
       return route.fulfill({ json: [category] });
+    if (path === "/api/finance/tags") return route.fulfill({ json: [] });
     if (path === "/api/finance/transactions/search")
       return route.fulfill({
         json: {
@@ -91,6 +92,14 @@ async function dateFixture(page: Page) {
     }
     if (path === "/api/finance/transactions/synthetic-date-txn")
       return route.fulfill({ json: current });
+    if (path === "/api/finance/transactions/synthetic-date-txn/editor")
+      return route.fulfill({
+        json: {
+          transaction: current,
+          ledger_editable: true,
+          ledger_lock_reason: null,
+        },
+      });
     return route.fallback();
   });
   return { base, writes };
@@ -126,22 +135,22 @@ test("purchase and booking dates are explicit, reports explain month basis and c
   await page
     .getByRole("button", { name: "Więcej: Synthetic purchase" })
     .click();
-  await page.getByRole("button", { name: "Koryguj daty" }).click();
-  const correction = page.getByRole("dialog", {
-    name: "Daty zakupu i księgowania",
+  await page
+    .getByRole("button", { name: "Edytuj transakcję", exact: true })
+    .click();
+  const editor = page.getByRole("dialog", {
+    name: "Edytuj transakcję",
     exact: true,
   });
-  await correction
-    .getByLabel("Data zakupu", { exact: true })
-    .fill("2026-01-29");
-  await correction.getByRole("button", { name: "Zapisz daty" }).click();
-  await expect(correction.getByRole("alert")).toContainText("Odśwież");
+  await editor.getByLabel("Data zakupu", { exact: true }).fill("2026-01-29");
+  await editor.getByRole("button", { name: "Zapisz zmiany" }).click();
+  await expect(editor.getByRole("alert")).toContainText("Odśwież");
+  await expect(editor.getByLabel("Data zakupu", { exact: true })).toHaveValue(
+    "2026-01-29",
+  );
   await expect(
-    correction.getByLabel("Data zakupu", { exact: true }),
-  ).toHaveValue("2026-01-29");
-  await expect(
-    correction.getByRole("button", { name: "Zapisz daty" }),
-  ).toBeDisabled();
+    editor.getByRole("button", { name: "Zapisz zmiany" }),
+  ).toBeEnabled();
   expect(
     (
       await new AxeBuilder({ page })
@@ -149,7 +158,7 @@ test("purchase and booking dates are explicit, reports explain month basis and c
         .analyze()
     ).violations,
   ).toEqual([]);
-  await correction.getByRole("button", { name: "Zamknij i odśwież" }).click();
+  await editor.press("Escape");
   await page.goto("/finances/reports?month=1&year=2026");
   await expect(
     page.getByText(/Wydatki i budżety według daty zakupu/),

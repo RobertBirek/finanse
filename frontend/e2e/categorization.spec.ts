@@ -158,7 +158,9 @@ test("category preview and approval retain one payment and let the owner merge i
     .getByRole("button", { name: /^Więcej:/ })
     .first()
     .click();
+  await page.getByRole("button", { name: /^Szczegóły:/ }).click();
   await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
     .getByRole("button", { name: "Zmień kategorie", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
@@ -204,12 +206,23 @@ test("category preview and approval retain one payment and let the owner merge i
   await dialog.getByRole("button", { name: "Zatwierdź podział" }).click();
   await expect(dialog).toHaveCount(0);
   await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: /^Więcej:/ })
     .first()
     .click();
+  await page.getByRole("button", { name: /^Szczegóły:/ }).click();
   await expect(
-    page.getByRole("button", { name: "Zmień kategorie", exact: true }),
+    page
+      .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+      .getByRole("button", { name: "Zmień kategorie", exact: true }),
   ).toHaveCount(1);
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
   expect(api.writes[1].body).toMatchObject({
     confirmed: true,
     parts: [
@@ -234,7 +247,9 @@ test("category preview and approval retain one payment and let the owner merge i
     .getByRole("button", { name: /^Więcej:/ })
     .first()
     .click();
+  await page.getByRole("button", { name: /^Szczegóły:/ }).click();
   await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
     .getByRole("button", { name: "Zmień kategorie", exact: true })
     .click();
   await expect(
@@ -245,6 +260,10 @@ test("category preview and approval retain one payment and let the owner merge i
   await dialog.getByRole("button", { name: "Sprawdź podział" }).click();
   await dialog.getByRole("button", { name: "Zatwierdź podział" }).click();
   await expect(dialog).toHaveCount(0);
+  await page
+    .getByRole("dialog", { name: "Szczegóły transakcji", exact: true })
+    .getByRole("button", { name: "Zamknij szczegóły", exact: true })
+    .click();
   expect(api.writes).toHaveLength(4);
   expect(api.accountPosting.id).toBe("p1");
   api.base.assertClean();
