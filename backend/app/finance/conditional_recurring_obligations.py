@@ -405,32 +405,6 @@ async def create_from_import(
         fallback_account_id=data.fallback_account_id,
         fallback_currency=data.fallback_currency,
     )
-    existing_records = await existing_obligations_for_account_currency(
-        db, user_id, data.primary_account_id, data.primary_currency
-    )
-    existing_ids = [record.id for record in existing_records]
-    expected_snapshot = existing_obligation_snapshot(
-        account_id=data.primary_account_id,
-        currency=data.primary_currency,
-        obligations=existing_records,
-    )
-    if existing_ids and (
-        data.existing_obligation_ids != existing_ids
-        or data.existing_obligation_snapshot != expected_snapshot
-    ):
-        raise ConditionalObligationImportError(
-            409,
-            "existing_obligations_confirmation_stale",
-            "Existing conditional obligations changed; review and confirm them again.",
-        )
-    if not existing_ids and (
-        data.existing_obligation_ids or data.existing_obligation_snapshot is not None
-    ):
-        raise ConditionalObligationImportError(
-            409,
-            "existing_obligations_confirmation_stale",
-            "Existing conditional obligations changed; review and confirm them again.",
-        )
     existing = await db.scalar(
         select(ObligationRecord).where(
             ObligationRecord.user_id == user_id,
@@ -438,6 +412,28 @@ async def create_from_import(
         )
     )
     if existing is None:
+        existing_records = await existing_obligations_for_account_currency(
+            db, user_id, data.primary_account_id, data.primary_currency
+        )
+        existing_ids = [record.id for record in existing_records]
+        expected_snapshot = (
+            existing_obligation_snapshot(
+                account_id=data.primary_account_id,
+                currency=data.primary_currency,
+                obligations=existing_records,
+            )
+            if existing_ids
+            else None
+        )
+        if (
+            data.existing_obligation_ids != existing_ids
+            or data.existing_obligation_snapshot != expected_snapshot
+        ):
+            raise ConditionalObligationImportError(
+                409,
+                "existing_obligations_confirmation_stale",
+                "Existing conditional obligations changed; review and confirm them again.",
+            )
         try:
             async with db.begin_nested():
                 record = ObligationRecord(
