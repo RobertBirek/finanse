@@ -2,6 +2,13 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-01 — Audyt zależności frontendu
+
+### Fixed
+
+- Zaktualizowano React Router do `7.18.5` i `cross-spawn` do `7.1.2`.
+  Nie zmieniono progu audytu ani kodu aplikacji.
+
 ## [Lokalnie, bez wdrożenia] — 2026-11-30 — Cykliczne wydatki z historii
 
 ### Changed

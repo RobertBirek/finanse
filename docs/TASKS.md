@@ -2,6 +2,11 @@
 
 Backlog zadań ze statusami.
 
+## Audyt zależności frontendu — 2026-12-01
+
+- [x] Usunąć trzy zgłoszenia z audytu na `a6af68c` przez aktualizację zależności.
+- [ ] Potwierdzić audyt i regresje w CI przed powrotem do wydania migracyjnego.
+
 - [x] Pokazać kurs NBP i jego datę w formularzu EUR/USD na dev.
 - [ ] Odebrać zachowanie na dev; produkcja bez zmian.
 
