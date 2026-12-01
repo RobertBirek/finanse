@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-01 — Odblokowanie audytu wydania transakcji cyklicznych
+
+- Druga próba CI `46516038455` zaliczyła backend, w tym testy PostgreSQL,
+  ale zatrzymała się na `npm audit`. Zaktualizowano tylko zależności frontendu.
+- Node `24.22.3`: czysta instalacja, audyt (0 podatności), ESLint, TypeScript,
+  780 testów i build przeszły. Przed wydaniem nadal wymagane są zielone
+  CI, dokładne obrazy i procedura migracji z przećwiczonym rollbackiem.
+
 ## 2026-11-30 — Ponawianie zapisu zobowiązania z importu
 
 - Identyczny ładunek ponowienia zachowuje klucz idempotencji. Po zmianie
