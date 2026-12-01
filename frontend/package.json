@@ -45,6 +45,7 @@
   "overrides": {
     "@typescript-eslint/typescript-estree@8.72.0": {
       "minimatch": "11.0.8"
-    }
+    },
+    "ws": "^8.23.0"
   }
 }

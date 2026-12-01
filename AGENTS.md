@@ -55,6 +55,13 @@ Usługi na sieci `proxy` (external) dostępne przez npmplus. Postgres, Redis, St
 Stałe środowisko `dev.finanse.birek.online` usunięto. Aktualna procedura
 wydania znajduje się w `docs/operations/one-command-release.md` na `main`.
 
+Jeżeli operator osobno zatwierdzi i włączy tryb produkcji z kodu źródłowego,
+stosuj zamiast powyższej ścieżki aplikacyjnej zasady i rollback z
+`docs/operations/live-production.md`. Samo istnienie tej instrukcji ani
+scalenie kodu nie oznacza aktywacji tego trybu. W aktywnym trybie zapis
+w `/opt/finanse` wpływa na produkcję przed testami i commitem; migracje,
+infrastruktura i przywracanie danych nadal wymagają osobnych procedur i zgód.
+
 ## Finanse — zasady nienaruszalne
 
 - **Uproszczona księga podwójnego zapisu** — każda transakcja ma min. 2 postings, suma = 0.

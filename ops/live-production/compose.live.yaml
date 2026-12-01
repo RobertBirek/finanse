@@ -1,0 +1,47 @@
+# Additional override after the approved production release override.
+# Never use this file without the base, production and active release files.
+services:
+  backend:
+    volumes:
+      - /opt/finanse/backend/app:/app/app:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --reload, --reload-dir, /app/app]
+  worker:
+    volumes:
+      - /opt/finanse/backend/app:/app/app:ro
+      - /opt/finanse/ops/live-production/worker.py:/opt/live/worker.py:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONPATH: /app
+    stop_grace_period: 30m
+    command: [python, /opt/live/worker.py]
+  frontend:
+    volumes:
+      - /opt/finanse/ops/live-production/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      live-vite:
+        condition: service_started
+    networks:
+      live-vite-network: {}
+  live-vite:
+    image: ${LIVE_VITE_IMAGE:?Set the reviewed immutable image ID}
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - /opt/finanse/frontend:/workspace/source:ro
+      - live-vite-deps:/workspace/source/node_modules:ro
+    environment:
+      FINANSE_LIVE_VITE: "1"
+    networks: [live-vite-network]
+    expose: ["5173"]
+    restart: unless-stopped
+volumes:
+  live-vite-deps:
+    name: ${LIVE_DEPS_VOLUME:?Set the reviewed, release-specific dependency volume name}
+networks:
+  live-vite-network:
+    internal: true
