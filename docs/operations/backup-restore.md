@@ -493,7 +493,8 @@ diffs to obtain success. Direct `release_preflight.py` denies unbootstrapped use
   `accepted_no_open_critical_or_important`, and exact `changes`. Each change has
   `service`, `path`, `before_mode/blob`, `after_mode/blob`, `after_sha256` (individual
   fields are named `before_mode`, `before_blob`, etc.; null for missing sides).
-   Only the explicit `CHECKER_SOURCE_PATHS`, `.opencode/command/deploy.md`,
+   Only the explicit `CHECKER_SOURCE_PATHS`, the six `ops/live-production/*`
+   files named individually in `TOOLING_PATHS`, `.opencode/command/deploy.md`,
    `.opencode/agent/personal-advisor.md`, `AGENTS.md`, and the exact PR #11
    transition of `.github/workflows/ci.yml` qualify.
    The workflow witness pins the old/new Git blobs, regular file modes and the

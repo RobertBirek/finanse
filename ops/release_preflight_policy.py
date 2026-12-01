@@ -40,6 +40,13 @@ TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     ".opencode/agent/personal-advisor.md",
     "AGENTS.md",
     NODE_CI_PATH,
+    # Eligibility for exact review only; never trust a directory-wide wildcard.
+    "ops/live-production/Dockerfile.vite",
+    "ops/live-production/acceptance.compose.yaml",
+    "ops/live-production/compose.live.yaml",
+    "ops/live-production/nginx.conf",
+    "ops/live-production/vite-supervisor.cjs",
+    "ops/live-production/worker.py",
 }
 DIGEST = re.compile(r"[0-9a-f]{64}")
 APP_GATES = (

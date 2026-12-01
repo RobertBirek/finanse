@@ -144,6 +144,62 @@ def test_unknown_ops_stays_blocked_without_scope():
     assert result.reason_codes == ("unknown_change_scope",)
 
 
+@pytest.mark.parametrize("path", [
+    "ops/live-production/Dockerfile.vite",
+    "ops/live-production/acceptance.compose.yaml",
+    "ops/live-production/compose.live.yaml",
+    "ops/live-production/nginx.conf",
+    "ops/live-production/vite-supervisor.cjs",
+    "ops/live-production/worker.py",
+])
+def test_live_mode_paths_require_exact_review_proof(source, path):
+    policy = module("release_preflight_policy")
+    source.base = source.candidate
+    source.baselines = dict.fromkeys(source.baselines, source.base)
+    source.write(path, b"synthetic reviewed contents\n")
+    source.candidate = source.commit()
+    changes = dict.fromkeys(source.baselines, (path,))
+
+    assert policy.classify(facts(policy, changes, source=source)).reason_codes == (
+        "unknown_change_scope",
+    )
+    scope = source.verify()
+    assert policy.classify(facts(policy, changes, scope, source)).action == "no_rollout"
+    incomplete = replace(scope, changes=scope.changes[:-1])
+    assert policy.classify(facts(policy, changes, incomplete, source)).action == "blocked"
+
+
+def test_other_live_mode_files_still_block_even_with_purported_review(source):
+    policy = module("release_preflight_policy")
+    source.base = source.candidate
+    source.baselines = dict.fromkeys(source.baselines, source.base)
+    source.write("ops/live-production/unreviewed.sh", b"synthetic unknown contents\n")
+    source.candidate = source.commit()
+    changes = dict.fromkeys(source.baselines, ("ops/live-production/unreviewed.sh",))
+    assert policy.classify(facts(policy, changes, source=source)).action == "blocked"
+    with pytest.raises(policy.PreflightInputError, match="unknown_change_scope"):
+        source.verify()
+
+
+def test_reviewed_live_mode_never_waives_migration_gates(source):
+    policy = module("release_preflight_policy")
+    source.base = source.candidate
+    source.baselines = dict.fromkeys(source.baselines, source.base)
+    path = "ops/live-production/compose.live.yaml"
+    source.write(path, b"synthetic reviewed contents\n")
+    source.candidate = source.commit()
+    changes = dict.fromkeys(source.baselines, (path,))
+    scope = source.verify()
+    candidate_facts = replace(
+        facts(policy, changes, scope, source), lineage={"head": None, "next": "head"}
+    )
+    result = policy.classify(candidate_facts)
+    assert result.action == "migration_then_app"
+    assert "approved_tooling_review" in result.required_gates
+    assert "exact_migration_approval" in result.required_gates
+    assert "backup_restore" in result.required_gates
+
+
 @pytest.mark.parametrize("path", ["AGENTS.md", ".opencode/agent/personal-advisor.md"])
 def test_agent_instructions_require_exact_review_proof(source, path):
     policy = module("release_preflight_policy")
