@@ -1,0 +1,10 @@
+FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+WORKDIR /workspace/source
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci && cp package.json /opt/finanse-live-package.json && cp package-lock.json /opt/finanse-live-package-lock.json \
+    && sha256sum package-lock.json | cut -d' ' -f1 > node_modules/.finanse-package-lock.sha256 \
+    && chown -R node:node /workspace
+COPY ops/live-production/vite-supervisor.cjs /opt/finanse-live-vite-supervisor.cjs
+USER node
+ENV NODE_ENV=development
+CMD ["node", "/opt/finanse-live-vite-supervisor.cjs"]
