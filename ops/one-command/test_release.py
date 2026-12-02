@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import subprocess
 import tarfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,30 @@ loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            runtime = directory / "runtime"
+            script = runtime / "ops/backup.sh"
+            script.parent.mkdir(parents=True)
+            (directory / "Makefile").write_text(f"backup:\n\t@/bin/bash '{script}'\n")
+            with self.assertRaisesRegex(RuntimeError, "missing or unreadable"):
+                release.check_backup_runtime(directory)
+
+            script.write_text(f"touch '{directory / 'backup-ran'}'\n")
+            with self.assertRaisesRegex(RuntimeError, "no usable Git checkout"):
+                release.check_backup_runtime(directory)
+
+            subprocess.run(["git", "init", "-q", str(runtime)], check=True)
+            with self.assertRaisesRegex(RuntimeError, "no usable Git checkout"):
+                release.check_backup_runtime(directory)
+            subprocess.run(
+                ["git", "-C", str(runtime), "-c", "user.name=Test", "-c",
+                 "user.email=test@example.test", "commit", "-qm", "test", "--allow-empty"], check=True,
+            )
+            release.check_backup_runtime(directory)
+            self.assertFalse((directory / "backup-ran").exists())
+
     def test_docs_and_tests_do_not_roll_out(self):
         self.assertFalse(release.application_scope(["docs/PLAN.md", "frontend/src/Foo.test.tsx"]))
         self.assertTrue(release.application_scope(["frontend/src/Foo.tsx"]))
