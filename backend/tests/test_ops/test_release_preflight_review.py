@@ -151,8 +151,10 @@ def test_unknown_ops_stays_blocked_without_scope():
     "ops/live-production/nginx.conf",
     "ops/live-production/vite-supervisor.cjs",
     "ops/live-production/worker.py",
+    "ops/one-command/finanse-release",
+    "ops/one-command/test_release.py",
 ])
-def test_live_mode_paths_require_exact_review_proof(source, path):
+def test_named_operational_paths_require_exact_review_proof(source, path):
     policy = module("release_preflight_policy")
     source.base = source.candidate
     source.baselines = dict.fromkeys(source.baselines, source.base)
@@ -167,15 +169,23 @@ def test_live_mode_paths_require_exact_review_proof(source, path):
     assert policy.classify(facts(policy, changes, scope, source)).action == "no_rollout"
     incomplete = replace(scope, changes=scope.changes[:-1])
     assert policy.classify(facts(policy, changes, incomplete, source)).action == "blocked"
+    runtime = {**changes, "frontend": (*changes["frontend"], "frontend/nginx.conf")}
+    result = policy.classify(facts(policy, runtime, scope, source))
+    assert result.action == "app_only"
+    assert {"approved_tooling_review", "backup_restore"} <= set(result.required_gates)
 
 
-def test_other_live_mode_files_still_block_even_with_purported_review(source):
+@pytest.mark.parametrize("path", [
+    "ops/live-production/unreviewed.sh",
+    "ops/one-command/backup-restore",
+])
+def test_other_operational_files_still_block_even_with_purported_review(source, path):
     policy = module("release_preflight_policy")
     source.base = source.candidate
     source.baselines = dict.fromkeys(source.baselines, source.base)
-    source.write("ops/live-production/unreviewed.sh", b"synthetic unknown contents\n")
+    source.write(path, b"synthetic unknown contents\n")
     source.candidate = source.commit()
-    changes = dict.fromkeys(source.baselines, ("ops/live-production/unreviewed.sh",))
+    changes = dict.fromkeys(source.baselines, (path,))
     assert policy.classify(facts(policy, changes, source=source)).action == "blocked"
     with pytest.raises(policy.PreflightInputError, match="unknown_change_scope"):
         source.verify()
