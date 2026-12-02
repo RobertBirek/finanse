@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import time
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -165,3 +167,63 @@ def test_invalid_batch_or_suffix_does_not_get_upload_exception(
     proxy_results: list[dict[str, str | int]], path: str
 ) -> None:
     assert [r["status"] for r in proxy_results if r["path"] == path] == [413]
+
+@pytest.mark.proxy
+def test_frontend_resolves_replaced_backend_without_restarting(tmp_path: Path) -> None:
+    nginx = docker("image", "inspect", "--format", "{{.Id}}",
+                   os.getenv("FINANSE_PROXY_TEST_NGINX_IMAGE", "nginx:alpine"))
+    source = Path(__file__).resolve().parents[3] / "frontend/nginx.conf"
+    token = uuid4().hex
+    config_dir = tmp_path
+    # The Docker daemon mounts the individual files created by the test.
+    frontend_config = config_dir / "frontend.conf"
+    frontend_config.write_bytes(source.read_bytes())
+
+    with ExitStack() as cleanup:
+        network = docker("network", "create", "--internal", "finanse-proxy-dns-" + token)
+        cleanup.callback(docker, "network", "rm", network)
+
+        def start(config: Path, *options: str) -> str:
+            cid = docker(
+                "create", "--pull=never", "--network", network, *options,
+                "--mount", f"type=bind,src={config},dst=/etc/nginx/conf.d/default.conf,readonly",
+                nginx,
+            )
+            cleanup.callback(docker, "rm", "-f", cid)
+            docker("start", cid)
+            return cid
+
+        def start_backend(marker: str) -> tuple[str, str]:
+            config = config_dir / f"{marker}.conf"
+            config.write_text(
+                f"server {{ listen 8000; location = /api/health {{ return 200 '{marker}'; }} }}\n"
+            )
+            cid = start(config, "--network-alias", "backend")
+            networks = json.loads(docker("inspect", cid))[0]["NetworkSettings"]["Networks"]
+            (attachment,) = networks.values()
+            return cid, attachment["IPAddress"]
+
+        def await_response(expected: str) -> None:
+            deadline = time.monotonic() + 15
+            last = "no response"
+            while time.monotonic() < deadline:
+                try:
+                    last = docker("exec", frontend, "wget", "-qO-", "-T", "2",
+                                  "http://127.0.0.1/api/health")
+                    if last == expected:
+                        return
+                except subprocess.CalledProcessError:
+                    last = "request failed"
+                time.sleep(0.25)
+            pytest.fail(f"Expected {expected} through the original Nginx container, got {last}")
+
+        original, original_ip = start_backend("original")
+        frontend = start(frontend_config)
+        started_at = docker("inspect", "--format", "{{.State.StartedAt}}", frontend)
+        await_response("original")
+
+        _, replacement_ip = start_backend("replacement")
+        assert original_ip and replacement_ip and original_ip != replacement_ip
+        docker("network", "disconnect", network, original)
+        await_response("replacement")
+        assert docker("inspect", "--format", "{{.State.StartedAt}}", frontend) == started_at

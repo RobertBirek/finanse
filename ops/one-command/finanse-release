@@ -291,6 +291,27 @@ def restore_application(cfg, old_override, old_images, stable):
     wait_smoke(cfg, old_images, stable)
 
 
+def check_backup_runtime(directory):
+    recipe = run(
+        "/usr/bin/make", "-C", str(directory), "--just-print", "backup",
+        "FINANSE_OPERATION_LOCK_HELD=1", timeout=15,
+    ).decode()
+    # Read the rendered recipe without sourcing the production environment.
+    pattern = r"""(?:^|\s)(?:(?:/usr)?/bin/)?bash[ \t]+(["']?)(/[^\s"' ;]+/ops/backup\.sh)\1(?=[ \t;]|$)"""
+    commands = re.findall(pattern, recipe, re.MULTILINE)
+    require(len(commands) == 1, "Cannot identify one backup script in the Makefile target")
+    script = Path(commands[0][1])
+    require(script.is_file() and os.access(script, os.R_OK), "Backup script is missing or unreadable")
+    runtime = script.parent.parent.resolve()
+    try:
+        top = run("/usr/bin/git", "-C", str(runtime), "rev-parse", "--show-toplevel", timeout=10)
+        head = run("/usr/bin/git", "-C", str(runtime), "rev-parse", "--verify", "HEAD^{commit}", timeout=10)
+    except RuntimeError as error:
+        raise RuntimeError("Backup runtime has no usable Git checkout") from error
+    require(top.decode().strip() == str(runtime) and SHA.fullmatch(head.decode().strip()),
+            "Backup runtime is not the root of its own Git checkout")
+
+
 def release(cfg, revision, directory):
     state = Path(cfg["state"])
     active = state / "active.json"
@@ -318,6 +339,7 @@ def release(cfg, revision, directory):
         require(read(active) == baseline, "Release baseline changed")
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
+        check_backup_runtime(Path(cfg["env_file"]).parent)
         docker("load", "-i", str(archive), timeout=180)
         images(candidate["images"])
         images(baseline["images"])
@@ -391,17 +413,26 @@ def release(cfg, revision, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sha")
+    parser.add_argument("sha", nargs="?")
     parser.add_argument("--config", type=Path, default=Path("/etc/finanse-release/config.json"))
+    parser.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    require(os.geteuid() == 0 and SHA.fullmatch(args.sha), "Use root and a full lowercase commit SHA")
+    require(os.geteuid() == 0, "Use root")
+    if args.check_backup:
+        require(args.sha is None, "--check-backup does not take a commit SHA")
+    else:
+        require(args.sha is not None and SHA.fullmatch(args.sha), "Use a full lowercase commit SHA")
     cfg = read(trusted(args.config, 0o022))
     backup = trusted(cfg["backup_restore"])
     trusted(backup.parent / "backup-bin/restic")
     require(cfg["url"] == "https://finanse.birek.online", "Unexpected production URL")
+    if args.check_backup:
+        check_backup_runtime(Path(cfg["env_file"]).parent)
+        print("Backup runtime preflight passed.")
+        return
     with tempfile.TemporaryDirectory(prefix="finanse-package-") as tmp:
         release(cfg, args.sha, Path(tmp))
 

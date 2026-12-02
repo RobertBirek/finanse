@@ -62,6 +62,13 @@ odtworzonego stanu oraz nowych ID kontenerów.
 }
 ```
 
+Przed zatrzymaniem zapisów w ręcznym wydaniu z migracją uruchom pod blokadą
+wdrożenia `finanse-release --check-backup`. Polecenie sprawdza ścieżkę skryptu
+z wyrenderowanego celu `backup` produkcyjnego Makefile oraz dostępność jego
+checkoutu Git. Zwykłe wydanie wykonuje tę kontrolę pod własną blokadą.
+Przejście kontroli ścieżki nadal wymaga osobnego dowodu świeżej kopii i próby
+odtworzenia podczas wydania.
+
 ## Odbiór
 
 Workflow dispatch na gałęzi służy do prób. Kontroler produkcji akceptuje tylko
