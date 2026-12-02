@@ -41,6 +41,8 @@ TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     "AGENTS.md",
     NODE_CI_PATH,
     # Eligibility for exact review only; never trust a directory-wide wildcard.
+    "ops/one-command/finanse-release",
+    "ops/one-command/test_release.py",
     "ops/live-production/Dockerfile.vite",
     "ops/live-production/acceptance.compose.yaml",
     "ops/live-production/compose.live.yaml",
