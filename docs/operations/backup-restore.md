@@ -500,6 +500,13 @@ diffs to obtain success. Direct `release_preflight.py` denies unbootstrapped use
    `ops/one-command/test_release.py`, `.opencode/command/deploy.md`,
    `.opencode/agent/personal-advisor.md`, `AGENTS.md`, and the exact PR #11
    transition of `.github/workflows/ci.yml` qualify.
+   The candidate checker also makes four specific transitions eligible for
+   exact review: `ops/ingress-network-contract.yaml`,
+   `ops/one-command/acceptance.compose.yaml`, `ops/one-command/build-and-test.sh`,
+   and `ops/prepare_release.py`. Their modes, old/new Git blobs and resulting
+   SHA-256 are individually pinned in `RECOVERED_INGRESS_TRANSITIONS`.
+   Other versions of those paths remain blocked; this eligibility does not
+   authorize, install, or execute the changed tools.
    The workflow witness pins the old/new Git blobs, regular file modes and the
    SHA-256 of the new bytes. It remains blocked without the full approved proof;
    no other workflow change is allowed by it.
