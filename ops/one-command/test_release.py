@@ -97,9 +97,9 @@ class ReleaseTests(unittest.TestCase):
             release.wait_backend_worker({"containers": names}, expected)
         rows[0]["Image"] = "unexpected"
         with (patch.object(release, "inspect", return_value=rows),
-              patch.object(release.time, "monotonic", side_effect=[0, 100])):
-            with self.assertRaisesRegex(RuntimeError, "backend is not ready"):
-                release.wait_backend_worker({"containers": names}, expected)
+              patch.object(release.time, "monotonic", side_effect=[0, 100]),
+              self.assertRaisesRegex(RuntimeError, "backend is not ready")):
+            release.wait_backend_worker({"containers": names}, expected)
 
     def test_failed_backend_or_worker_readiness_does_not_switch_frontend(self):
         expected = {name: {"id": name} for name in release.SERVICES}
