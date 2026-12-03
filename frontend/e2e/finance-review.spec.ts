@@ -65,7 +65,12 @@ test("overview actions remain available while the monthly summary fails", async 
 }) => {
   const api = await fixtures(page, { todayError: true });
   await page.goto("/finances?month=9&year=2026");
-  await expect(page.getByText("Nie udało się pobrać salda.")).toBeVisible();
+  await expect(
+    page.getByText("Nie udało się pobrać podsumowania finansowego."),
+  ).toBeVisible();
+  await expect(page.getByLabel("Saldo aktywnych kont")).toContainText(
+    "543,21 PLN",
+  );
   await page.getByRole("button", { name: "Wydatek", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "Dodaj transakcję" }),
@@ -187,6 +192,19 @@ test("mobile finance navigation works with the keyboard and keeps long balances 
 }) => {
   const api = await fixtures(page);
   await page.setViewportSize({ width: 320, height: 850 });
+  await page.route("**/api/finance/accounts", (route) =>
+    route.fulfill({
+      json: [
+        { ...account, balance_pln: 123 },
+        {
+          ...account,
+          id: "other-account",
+          is_budget_account: false,
+          balance_pln: 999999999999876,
+        },
+      ],
+    }),
+  );
   await page.route("**/api/finance/summary?*", (route) =>
     route.fulfill({
       json: {

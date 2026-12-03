@@ -257,6 +257,7 @@ class CategoryBudget(Base):
     __table_args__ = (
         CheckConstraint("amount_pln > 0", name="ck_category_budget_amount"),
         UniqueConstraint("user_id", "category_id", name="uq_category_budget_user_category"),
+        UniqueConstraint("id", "user_id", name="uq_category_budget_id_owner"),
     )
 
     category: Mapped["Category"] = relationship("Category")
@@ -292,6 +293,37 @@ class BalanceReconciliationRecord(Base):
     ledger_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     statement_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+
+
+class BudgetHistoryStart(Base):
+    __tablename__ = "budget_history_start"
+    __table_args__ = (
+        CheckConstraint("id = '00000000-0000-0000-0000-000000000001'", name="ck_budget_history_singleton"),
+    )
+    effective_month: Mapped[date] = mapped_column(Date, nullable=False)
+
+
+class CategoryBudgetVersion(Base):
+    __tablename__ = "category_budget_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["budget_id", "user_id"], ["category_budgets.id", "category_budgets.user_id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("budget_id", "effective_month", name="uq_budget_version_month"),
+        CheckConstraint(
+            "amount_pln IS NULL OR amount_pln > 0", name="ck_budget_version_amount"
+        ),
+        CheckConstraint(
+            "EXTRACT(DAY FROM effective_month) = 1", name="ck_budget_version_first_day"
+        ),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    budget_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    effective_month: Mapped[date] = mapped_column(Date, nullable=False)
+    amount_pln: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class FinancialTransaction(Base):
@@ -598,6 +630,33 @@ class DocumentPaymentAllocation(Base):
         index=True,
     )
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class RecurringOccurrenceResolution(Base):
+    """An explicit decision about one scheduled occurrence and at most one payment."""
+
+    __tablename__ = "recurring_occurrence_resolutions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "scheduled_item_id", "occurrence_date", name="uq_recurring_resolution_occurrence"),
+        UniqueConstraint("transaction_id", name="uq_recurring_resolution_transaction"),
+        CheckConstraint(
+            "(decision = 'linked' AND transaction_id IS NOT NULL) OR "
+            "(decision = 'not_performed' AND transaction_id IS NULL)",
+            name="ck_recurring_resolution_decision",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    scheduled_item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("scheduled_finance_items.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    occurrence_date: Mapped[date] = mapped_column(Date, nullable=False)
+    decision: Mapped[str] = mapped_column(String(20), nullable=False)
+    transaction_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("financial_transactions.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
 
 class RecurringOccurrenceCoverage(Base):

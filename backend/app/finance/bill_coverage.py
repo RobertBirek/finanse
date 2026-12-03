@@ -16,7 +16,11 @@ from app.finance.bills_schemas import (
 )
 from app.finance.dates import _local_today
 from app.finance.document_guards import lock_document_mutations
-from app.finance.models import RecurringOccurrenceCoverage, ScheduledFinanceItem
+from app.finance.models import (
+    RecurringOccurrenceCoverage,
+    RecurringOccurrenceResolution,
+    ScheduledFinanceItem,
+)
 
 
 async def get_coverage_candidates(
@@ -119,6 +123,12 @@ async def decide_coverage(
             )
             if occupied is not None:
                 raise ValueError("coverage_occurrence_already_replaced")
+            if await db.scalar(select(RecurringOccurrenceResolution.id).where(
+                RecurringOccurrenceResolution.user_id == user_id,
+                RecurringOccurrenceResolution.scheduled_item_id == item.id,
+                RecurringOccurrenceResolution.occurrence_date == data.occurrence_date,
+            ).limit(1)):
+                raise ValueError("coverage_occurrence_already_resolved")
             if existing is not None:
                 raise ValueError("coverage_already_exists")
             db.add(

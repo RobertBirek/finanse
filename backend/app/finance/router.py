@@ -19,6 +19,12 @@ from app.finance.annotations import AnnotationError
 from app.finance.balance_reconciliation import reconcile_balance
 from app.finance.bills_router import router as bills_router
 from app.finance.cashflow import ScheduleConfirmationConflict
+from app.finance.cashflow_scenario import (
+    CashflowScenarioResult,
+    FinanceScenarioInput,
+    installment_payments,
+    simulate_payments,
+)
 from app.finance.categorization_context import digest
 from app.finance.categorization_router import router as categorization_router
 from app.finance.conditional_recurring_obligations import (
@@ -41,6 +47,7 @@ from app.finance.conditional_recurring_obligations import (
 )
 from app.finance.credit_card_router import router as credit_card_router
 from app.finance.credit_cards import CardConflict
+from app.finance.dates import _local_today
 from app.finance.document_guards import lock_document_mutations
 from app.finance.import_router import router as import_router
 from app.finance.loan_router import router as loan_router
@@ -53,6 +60,7 @@ from app.finance.models import (
     Posting,
 )
 from app.finance.monthly_comparison import MonthlyComparison, monthly_comparison
+from app.finance.nbp_rates import NbpRateProvider
 from app.finance.opening_balance_schemas import OpeningBalanceUpdate, OpeningBalanceView
 from app.finance.opening_balances import update_opening_balance
 from app.finance.person_router import router as person_router
@@ -61,6 +69,16 @@ from app.finance.queries import attach_transaction_history_metadata
 from app.finance.receipt_read_router import router as receipt_read_router
 from app.finance.receipt_router import router as receipt_router
 from app.finance.reconciliation_history import reconciliation_history, save_reconciliation
+from app.finance.recurring_resolution import (
+    ResolutionCandidate,
+    ResolutionInput,
+    ResolutionView,
+    candidates_for_occurrence,
+    clear_resolution,
+    list_resolutions,
+    resolve_occurrence,
+)
+from app.finance.review_queue import FinanceReviewQueue, finance_review_queue
 from app.finance.rule_origin_reads import attach_assignment_origins
 from app.finance.rule_router import router as rule_router
 from app.finance.schemas import (
@@ -954,6 +972,66 @@ async def confirm_scheduled_finance_item(
     )
 
 
+@router.get("/scheduled-items/{item_id}/resolutions", response_model=list[ResolutionView])
+async def occurrence_resolution_history(
+    item_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    try:
+        return await list_resolutions(db, current_user.id, item_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/scheduled-items/{item_id}/occurrences/{due}/candidates")
+async def occurrence_candidates(
+    item_id: uuid.UUID, due: date,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ResolutionCandidate]:
+    try:
+        return await candidates_for_occurrence(db, current_user.id, item_id, due)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.put("/scheduled-items/{item_id}/occurrences/{due}/resolution", status_code=204)
+async def put_occurrence_resolution(
+    item_id: uuid.UUID, due: date, data: ResolutionInput,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    try:
+        await resolve_occurrence(db, current_user.id, item_id, due, data)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return Response(status_code=204)
+
+
+@router.delete("/scheduled-items/{item_id}/occurrences/{due}/resolution", status_code=204)
+async def delete_occurrence_resolution(
+    item_id: uuid.UUID, due: date,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    if not await clear_resolution(db, current_user.id, item_id, due):
+        raise HTTPException(status_code=404, detail="Nie znaleziono decyzji.")
+    return Response(status_code=204)
+
+
+@router.get("/review-queue", response_model=FinanceReviewQueue)
+async def review_queue_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> FinanceReviewQueue:
+    return await finance_review_queue(db, current_user.id)
+
+
 @router.get("/cashflow/forecast", response_model=CashflowForecastResponse)
 async def get_cashflow_forecast_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -962,12 +1040,49 @@ async def get_cashflow_forecast_endpoint(
     return await get_cashflow_forecast(db, current_user.id)
 
 
+@router.get("/cashflow/reference-rate/{currency}")
+async def cashflow_reference_rate(
+    currency: Literal["EUR", "USD"],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict[str, str]:
+    provider = NbpRateProvider()
+    try:
+        quote = await provider.get_rate(currency, _local_today(), allow_previous_day=True)
+    finally:
+        await provider.close()
+    if quote is None:
+        raise HTTPException(status_code=503, detail="Kurs referencyjny jest niedostępny.")
+    return {"currency": currency, "rate": str(quote.rate),
+            "effective_date": quote.effective_date.isoformat(), "source": quote.source}
+
+
+@router.post("/cashflow/scenario", response_model=CashflowScenarioResult)
+async def cashflow_scenario(
+    data: FinanceScenarioInput,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CashflowScenarioResult:
+    try:
+        payments = installment_payments(
+            start=data.expense_date, amount_minor=data.amount_minor,
+            count=data.installments, rate=data.fx_rate, fee_pln_minor=data.fee_pln_minor,
+        )
+        forecast = await get_cashflow_forecast(db, current_user.id)
+        return simulate_payments(forecast, payments=payments)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @router.get("/budgets", response_model=list[CategoryBudgetResponse])
 async def list_budgets(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    effective_month: date | None = None,
 ):
-    return await get_budgets(db, current_user.id)
+    try:
+        return await get_budgets(db, current_user.id, effective_month)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.post("/budgets", response_model=CategoryBudgetResponse, status_code=status.HTTP_201_CREATED)
@@ -994,7 +1109,10 @@ async def update_budget_endpoint(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    budget = await update_budget(db, current_user.id, budget_id, data)
+    try:
+        budget = await update_budget(db, current_user.id, budget_id, data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     if budget is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found")
     return budget
@@ -1005,8 +1123,12 @@ async def delete_budget_endpoint(
     budget_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    effective_month: date | None = None,
 ) -> Response:
-    deleted = await delete_budget(db, current_user.id, budget_id)
+    try:
+        deleted = await delete_budget(db, current_user.id, budget_id, effective_month)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

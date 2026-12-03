@@ -89,6 +89,7 @@ class LedgerContext:
     origin: TransactionCategorizationOrigin | None = None
     origin_grant: dict[str, Any] | None = None
     import_evidence: list[ImportEvidence] = field(default_factory=list)
+    recurring_resolution_id: uuid.UUID | None = None
 
     def snapshot(self) -> str:
         return self._snapshot("expense-categorization-v3")
@@ -127,6 +128,11 @@ class LedgerContext:
                 "loans": [columns(x) for x in self.loans],
                 "allocations": [columns(x) for x in self.allocations],
                 **(
+                    {"recurring_resolution_id": str(self.recurring_resolution_id)}
+                    if self.recurring_resolution_id
+                    else {}
+                ),
+                **(
                     {"bank_import_evidence": [columns(x) for x in self.import_evidence]}
                     if self.import_evidence
                     else {}
@@ -139,6 +145,8 @@ class LedgerContext:
             return CategorizationEligibility(allowed=False, reason_code=code, message=message)
 
         t = self.txn
+        if self.recurring_resolution_id:
+            return denied("protected", "Cofnij powiązanie z harmonogramem przed zmianą kategorii.")
         if self.loans:
             return denied("protected_loan", "Płatność pożyczki jest chroniona.")
         if any(m.user_id != t.user_id for m in self.mappings):
@@ -375,6 +383,12 @@ async def load_context(
     if lock:
         evidence_stmt = evidence_stmt.with_for_update()
     evidence = list((await db.scalars(evidence_stmt)).all())
+    from app.finance.models import RecurringOccurrenceResolution
+
+    resolution_id = await db.scalar(select(RecurringOccurrenceResolution.id).where(
+        RecurringOccurrenceResolution.user_id == user,
+        RecurringOccurrenceResolution.transaction_id == txn_id,
+    ).limit(1))
     return LedgerContext(
         txn,
         state,
@@ -387,6 +401,7 @@ async def load_context(
         origin,
         origin_grant,
         evidence,
+        resolution_id,
     )
 
 

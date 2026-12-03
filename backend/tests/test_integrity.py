@@ -310,8 +310,9 @@ async def test_actual_reversals_preserve_category_semantics_and_signed_reports(
     db_session, kind, category_type, expected_income, expected_expense
 ):
     from app.finance.schemas import CategoryBudgetCreate
+    from tests.test_finance.test_bill_payments import create_owner
 
-    user = uuid.uuid4()
+    user = await create_owner(db_session)
     account = await finance.create_account(
         db_session, user, AccountCreate(name="Source", type="checking")
     )
@@ -349,7 +350,7 @@ async def test_actual_reversals_preserve_category_semantics_and_signed_reports(
     assert transaction.postings[1].category_id == category.id
     if category_type == "expense":
         await finance.create_budget(
-            db_session, user, CategoryBudgetCreate(category_id=category.id, amount_pln=500)
+            db_session, user, CategoryBudgetCreate(category_id=category.id, amount_pln=500, effective_month=date(2026, 1, 1))
         )
         status = await finance.get_budget_status(db_session, user, 1, 2026)
         assert status.items[0].spent_pln == -100

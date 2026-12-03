@@ -5,7 +5,12 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.finance.models import DocumentPaymentAllocation, FinancialTransaction, Posting
+from app.finance.models import (
+    DocumentPaymentAllocation,
+    FinancialTransaction,
+    Posting,
+    RecurringOccurrenceResolution,
+)
 
 
 async def lock_document_mutations(db: AsyncSession, user_id: uuid.UUID) -> None:
@@ -22,6 +27,12 @@ async def guard_allocated_transaction_change(
     # Narrative edits do not alter the allocated payment's identity.
     if not changes or set(changes) <= {"description"}:
         return
+    resolved = await db.scalar(select(RecurringOccurrenceResolution.id).where(
+        RecurringOccurrenceResolution.user_id == user_id,
+        RecurringOccurrenceResolution.transaction_id == transaction_id,
+    ).limit(1))
+    if resolved is not None:
+        raise ValueError("Cofnij powiązanie z harmonogramem przed zmianą transakcji")
     from app.finance.imports.models import ImportEvidence
 
     evidence = await db.scalar(

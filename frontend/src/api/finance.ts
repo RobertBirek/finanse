@@ -244,6 +244,7 @@ export interface BudgetStatusItem {
 }
 
 export interface BudgetStatusResponse {
+  history_available?: boolean;
   month: number;
   year: number;
   items: BudgetStatusItem[];
@@ -348,6 +349,7 @@ type CashflowSuggestionCommon = {
   status: CashflowStatus;
   included_in_forecast: boolean;
   actual_transaction_id: string | null;
+  resolution?: "linked" | "not_performed" | null;
   source_key: string;
   exclusion_reasons: string[];
 };
@@ -1170,12 +1172,14 @@ function invalidateBudgetMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "cashflow"] });
 }
 
-export function useBudgets(enabled = true) {
+export function useBudgets(enabled = true, effectiveMonth?: string) {
   return useQuery({
     enabled,
-    queryKey: ["finance", "budgets"],
+    queryKey: ["finance", "budgets", effectiveMonth],
     queryFn: async () => {
-      const { data } = await api.get<CategoryBudget[]>("/finance/budgets");
+      const { data } = await api.get<CategoryBudget[]>("/finance/budgets", {
+        params: { effective_month: effectiveMonth },
+      });
       return data;
     },
   });
@@ -1184,7 +1188,11 @@ export function useBudgets(enabled = true) {
 export function useCreateBudget() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (budget: { category_id: string; amount_pln: number }) => {
+    mutationFn: async (budget: {
+      category_id: string;
+      amount_pln: number;
+      effective_month?: string;
+    }) => {
       const { data } = await api.post<CategoryBudget>(
         "/finance/budgets",
         budget,
@@ -1201,13 +1209,15 @@ export function useUpdateBudget() {
     mutationFn: async ({
       id,
       amount_pln,
+      effective_month,
     }: {
       id: string;
       amount_pln: number;
+      effective_month?: string;
     }) => {
       const { data } = await api.patch<CategoryBudget>(
         `/finance/budgets/${id}`,
-        { amount_pln },
+        { amount_pln, effective_month },
       );
       return data;
     },
@@ -1218,8 +1228,16 @@ export function useUpdateBudget() {
 export function useDeleteBudget() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await api.delete(`/finance/budgets/${id}`);
+    mutationFn: async ({
+      id,
+      effective_month,
+    }: {
+      id: string;
+      effective_month?: string;
+    }) => {
+      await api.delete(`/finance/budgets/${id}`, {
+        params: { effective_month },
+      });
     },
     onSuccess: () => invalidateBudgetMutationQueries(queryClient),
   });

@@ -3,6 +3,10 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Finances } from "./Finances";
 
+vi.mock("../components/finance/FinanceReviewQueue", () => ({
+  FinanceReviewQueue: () => null,
+}));
+
 const hooks = vi.hoisted(() => ({
   useAccounts: vi.fn(),
   useCategories: vi.fn(),

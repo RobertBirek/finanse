@@ -23,6 +23,7 @@ import {
 import { TRANSACTION_TYPES } from "../lib/transactionSearch";
 import { MonthPicker } from "../components/finance/MonthPicker";
 import { AccountStrip } from "../components/finance/AccountStrip";
+import { FinanceReviewQueue } from "../components/finance/FinanceReviewQueue";
 import { QueryFeedback } from "../components/QueryFeedback";
 import { PageHeader } from "../components/PageHeader";
 import {
@@ -149,6 +150,7 @@ export function Finances() {
           </QueryFeedback>
         </section>
       </div>
+      <FinanceReviewQueue />
       <AccountStrip mode="links" periodSearch={periodSearch} />
       <section className="my-6" aria-labelledby="finance-month-heading">
         <div className="finance-section-heading flex-wrap">
@@ -242,7 +244,11 @@ export function Finances() {
                 </div>
               ) : (
                 <div className="space-y-2 text-sm">
-                  <p className="text-gray-500">Brak zdefiniowanych limitów.</p>
+                  <p className="text-gray-500">
+                    {budgets.data?.history_available === false
+                      ? "Brak historycznego planu dla tego miesiąca."
+                      : "Brak zdefiniowanych limitów."}
+                  </p>
                   <Link
                     className="inline-block underline"
                     to={`/settings/finances/budgets${periodSearch}#new-budget`}

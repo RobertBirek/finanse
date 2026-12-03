@@ -82,6 +82,7 @@ async def test_database(request):
 
     from app import database as app_database
     from app.database import Base
+    from app.finance.models import BudgetHistoryStart
 
     engine = None
     schema_created = False
@@ -99,6 +100,15 @@ async def test_database(request):
             async with engine.begin() as conn:
                 await verify_sqlalchemy(conn, permit)
                 await conn.run_sync(Base.metadata.create_all)
+                # create_all does not run the migration that establishes the
+                # start of budget history; use a fixed synthetic test epoch.
+                from datetime import date
+                from uuid import UUID
+
+                await conn.execute(BudgetHistoryStart.__table__.insert().values(
+                    id=UUID("00000000-0000-0000-0000-000000000001"),
+                    effective_month=date(2000, 1, 1),
+                ))
             schema_created = True
         except (OperationalError, OSError) as exc:
             if not is_connection_unavailable_error(exc):

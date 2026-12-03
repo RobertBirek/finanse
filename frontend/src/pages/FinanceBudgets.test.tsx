@@ -202,7 +202,11 @@ describe("FinanceBudgets", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dodaj budżet" }));
 
     expect(createMutate).toHaveBeenCalledWith(
-      { category_id: "c-rent", amount_pln: 50000 },
+      {
+        category_id: "c-rent",
+        amount_pln: 50000,
+        effective_month: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+      },
       expect.anything(),
     );
   });
@@ -219,7 +223,10 @@ describe("FinanceBudgets", () => {
     expect(confirmSpy).toHaveBeenCalledWith(
       expect.stringContaining("Jedzenie"),
     );
-    expect(deleteMutate).toHaveBeenCalledWith("b1");
+    expect(deleteMutate).toHaveBeenCalledWith({
+      id: "b1",
+      effective_month: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+    });
   });
 
   it("renders full backend category spending without inventing an unbudgeted rollup", () => {
@@ -242,7 +249,11 @@ describe("FinanceBudgets", () => {
     fireEvent.click(screen.getByRole("button", { name: "Zapisz" }));
 
     expect(updateMutate).toHaveBeenCalledWith(
-      { id: "b1", amount_pln: 120000 },
+      {
+        id: "b1",
+        amount_pln: 120000,
+        effective_month: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+      },
       expect.anything(),
     );
   });

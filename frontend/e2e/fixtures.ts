@@ -170,6 +170,12 @@ export async function fixtures(
     else if (url.pathname === "/api/finance/imports/history")
       body = { items: [], total: 0, offset: 0, limit: 25 };
     else if (url.pathname === "/api/finance/accounts") body = [account];
+    else if (
+      /^\/api\/finance\/accounts\/[^/]+\/balance-reconciliation\/history$/.test(
+        url.pathname,
+      )
+    )
+      body = [];
     else if (url.pathname === "/api/finance/credit-cards") body = [];
     else if (url.pathname === "/api/finance/allegro-pay") body = [];
     else if (url.pathname === "/api/finance/categories") body = [];
@@ -186,6 +192,31 @@ export async function fixtures(
       };
     else if (url.pathname === "/api/finance/category-summary")
       body = { month: 10, year: 2026, groups: [], categories: [], tree: [] };
+    else if (url.pathname === "/api/finance/reports/monthly-comparison") {
+      const month = Number(url.searchParams.get("month") ?? 10);
+      const year = Number(url.searchParams.get("year") ?? 2026);
+      const current = {
+        month,
+        year,
+        income_pln: 0,
+        expense_pln: 0,
+        net_pln: 0,
+      };
+      const previous = {
+        ...current,
+        month: month === 1 ? 12 : month - 1,
+        year: month === 1 ? year - 1 : year,
+      };
+      body = {
+        current,
+        previous,
+        expense_delta_pln: 0,
+        expense_delta_percent: null,
+        trend: [],
+        categories: [],
+      };
+    } else if (url.pathname === "/api/finance/review-queue")
+      body = { items: [], truncated: false };
     else if (url.pathname === "/api/finance/cashflow/items") body = [];
     else if (url.pathname === "/api/finance/cashflow/conditional-obligations")
       body = [];

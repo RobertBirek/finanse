@@ -200,7 +200,9 @@ async def test_category_tree_rolls_up_deep_spend_and_includes_inactive_ancestor(
 async def test_descendant_search_and_budget_aggregate_do_not_double_count(
     db_session: AsyncSession,
 ) -> None:
-    user_id = uuid.uuid4()
+    from tests.test_finance.test_bill_payments import create_owner
+
+    user_id = await create_owner(db_session)
     account = await service.create_account(
         db_session, user_id, AccountCreate(name="Cash", type="cash")
     )
@@ -215,13 +217,13 @@ async def test_descendant_search_and_budget_aggregate_do_not_double_count(
     )
     txn = await _expense(db_session, user_id, account.id, child.id, 200)
     await service.create_budget(
-        db_session, user_id, CategoryBudgetCreate(category_id=parent.id, amount_pln=1_000)
+        db_session, user_id, CategoryBudgetCreate(category_id=parent.id, amount_pln=1_000, effective_month=date(2026, 8, 1))
     )
     await service.create_budget(
-        db_session, user_id, CategoryBudgetCreate(category_id=child.id, amount_pln=300)
+        db_session, user_id, CategoryBudgetCreate(category_id=child.id, amount_pln=300, effective_month=date(2026, 8, 1))
     )
     await service.create_budget(
-        db_session, user_id, CategoryBudgetCreate(category_id=sibling.id, amount_pln=400)
+        db_session, user_id, CategoryBudgetCreate(category_id=sibling.id, amount_pln=400, effective_month=date(2026, 8, 1))
     )
     assert (
         await service.search_transactions(
