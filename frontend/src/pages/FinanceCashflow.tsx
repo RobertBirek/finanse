@@ -100,6 +100,7 @@ export function FinanceCashflow({
           forecast={forecast.data}
           loading={forecast.isLoading}
           error={forecast.isError}
+          onRetry={forecast.refetch}
         />
       ) : null}
 

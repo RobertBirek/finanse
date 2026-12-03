@@ -547,6 +547,9 @@ function invalidateCashflowMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "transactions"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "summary"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
 }
 
 function normalizeScheduledFinanceItemInput(
@@ -673,6 +676,9 @@ function invalidateCategoryMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "receipt-items"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "receipt-payment"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   invalidateFinanceLedger(queryClient);
 }
 
@@ -833,6 +839,9 @@ export function invalidateFinanceLedger(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "accounts"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "summary"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "budget-status"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "cashflow"] });
 }
@@ -1104,6 +1113,9 @@ function invalidateBudgetMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "budgets"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "budget-status"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "cashflow"] });
 }
 

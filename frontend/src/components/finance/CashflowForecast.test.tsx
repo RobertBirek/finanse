@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { CashflowForecast as CashflowForecastData } from "../../api/finance";
 import { CashflowForecast } from "./CashflowForecast";
 
@@ -140,4 +140,11 @@ describe("CashflowForecast — budżety", () => {
     ).toHaveTextContent("-50,00 PLN1.08.2026");
     expect(screen.queryByText(/Budżety przekraczają/)).not.toBeInTheDocument();
   });
+});
+
+it("retries a failed cashflow request", () => {
+  const retry = vi.fn();
+  render(<CashflowForecast loading={false} error onRetry={retry} />);
+  fireEvent.click(screen.getByRole("button", { name: "Spróbuj ponownie" }));
+  expect(retry).toHaveBeenCalledOnce();
 });

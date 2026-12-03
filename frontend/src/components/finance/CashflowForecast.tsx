@@ -14,12 +14,14 @@ type CashflowForecastProps = {
   forecast?: CashflowForecastData;
   loading: boolean;
   error: boolean;
+  onRetry?: () => void;
 };
 
 export function CashflowForecast({
   forecast,
   loading,
   error,
+  onRetry,
 }: CashflowForecastProps) {
   if (loading) {
     return (
@@ -33,6 +35,11 @@ export function CashflowForecast({
     return (
       <p className="card mb-6 text-sm text-red-400">
         Nie udało się pobrać prognozy płynności.
+        {onRetry && (
+          <button type="button" className="ml-2 underline" onClick={onRetry}>
+            Spróbuj ponownie
+          </button>
+        )}
       </p>
     );
   }

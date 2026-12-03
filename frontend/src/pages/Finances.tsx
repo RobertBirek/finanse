@@ -51,9 +51,15 @@ export function Finances() {
     accounts.data?.map((account) => [account.id, account]),
   );
   const balance =
-    scope === "all"
-      ? summary.data?.balance_all_pln
-      : summary.data?.balance_budget_pln;
+    accounts.data === undefined
+      ? undefined
+      : accounts.data
+          .filter(
+            (account) =>
+              account.is_active !== false &&
+              (scope === "all" || account.is_budget_account),
+          )
+          .reduce((total, account) => total + account.balance_pln, 0);
   const balanceLabel =
     scope === "all" ? "Saldo aktywnych kont" : "Saldo kont budżetowych";
   const budgetPreview = (budgets.data?.items ?? [])
@@ -90,10 +96,10 @@ export function Finances() {
             </div>
           </div>
           <QueryFeedback
-            loading={summary.isLoading}
-            error={summary.isError}
+            loading={accounts.isLoading}
+            error={accounts.isError}
             errorMessage="Nie udało się pobrać salda."
-            onRetry={summary.refetch}
+            onRetry={accounts.refetch}
           >
             <output className="finance-balance" aria-label={balanceLabel}>
               {balance === undefined ? "—" : formatPLN(balance)}{" "}
@@ -230,7 +236,7 @@ export function Finances() {
                       ? "—"
                       : `${formatPLN(budgets.data.remaining_pln)} PLN`}
                   </strong>
-                  <Link to="/settings/finances/budgets">
+                  <Link to={`/settings/finances/budgets${periodSearch}`}>
                     Ustawienia limitów →
                   </Link>
                 </div>

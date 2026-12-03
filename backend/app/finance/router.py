@@ -47,6 +47,7 @@ from app.finance.loan_router import router as loan_router
 from app.finance.manual_fx import transaction_fx_quote, valued_transaction
 from app.finance.manual_refunds import create_manual_expense_refund
 from app.finance.models import FinanceCommandReceipt, FinancialTransaction, Posting
+from app.finance.monthly_comparison import MonthlyComparison, monthly_comparison
 from app.finance.opening_balance_schemas import OpeningBalanceUpdate, OpeningBalanceView
 from app.finance.opening_balances import update_opening_balance
 from app.finance.person_router import router as person_router
@@ -958,3 +959,13 @@ async def get_budget_status_endpoint(
     year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
 ):
     return await get_budget_status(db, current_user.id, month=month, year=year)
+
+
+@router.get("/reports/monthly-comparison", response_model=MonthlyComparison)
+async def monthly_comparison_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    month: Annotated[int, Query(ge=1, le=12)],
+    year: Annotated[int, Query(ge=2000, le=2100)],
+) -> MonthlyComparison:
+    return await monthly_comparison(db, current_user.id, month, year)

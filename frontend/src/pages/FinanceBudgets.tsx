@@ -20,6 +20,7 @@ import { MonthPicker } from "../components/finance/MonthPicker";
 import { CategoryPicker } from "../components/finance/CategoryPicker";
 import {
   categoryTransactionsHref,
+  financePeriodSearch,
   useFinancePeriod,
 } from "../components/finance/useFinancePeriod";
 import { ExpenseDateBasis } from "../components/finance/TransactionDateLabel";
@@ -116,7 +117,7 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
           <ExpenseDateBasis />
           <Link
             className="mb-4 inline-block text-sm text-advisor-700"
-            to="/settings/finances/budgets"
+            to={`/settings/finances/budgets${financePeriodSearch(period)}`}
           >
             Zmień limity w ustawieniach →
           </Link>

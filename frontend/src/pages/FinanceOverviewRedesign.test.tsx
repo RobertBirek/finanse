@@ -85,6 +85,42 @@ beforeEach(() => {
 });
 
 describe("Approved finance overview", () => {
+  it("uses account balances while the selected month's summary is stale", () => {
+    hooks.useBudgetStatus.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        remaining_pln: 5000,
+        items: [
+          {
+            category_id: "food",
+            name: "Jedzenie",
+            spent_pln: 1000,
+            budget_amount_pln: 6000,
+            remaining_pln: 5000,
+          },
+        ],
+      },
+    });
+    hooks.useFinancialSummary.mockReturnValue({
+      isLoading: false,
+      isPlaceholderData: true,
+      isError: false,
+      data: { balance_all_pln: 99999999, balance_budget_pln: 99999999 },
+    });
+    render(
+      <MemoryRouter initialEntries={["/finances?month=2&year=2026"]}>
+        <Finances />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByLabelText("Saldo aktywnych kont").textContent,
+    ).not.toContain("999");
+    expect(
+      screen.getByRole("link", { name: /Ustawienia limitów/ }),
+    ).toHaveAttribute("href", "/settings/finances/budgets?month=2&year=2026");
+  });
+
   it("uses saved account and inherited category colors without changing amounts or summary semantics", () => {
     const accountData = hooks.useAccounts().data;
     hooks.useAccounts.mockReturnValue({
