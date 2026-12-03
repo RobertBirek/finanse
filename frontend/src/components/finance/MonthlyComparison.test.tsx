@@ -22,7 +22,15 @@ it("requests the selected month and links each trend point to its own report", a
       expense_delta_pln: 1000,
       expense_delta_percent: null,
       trend: [row],
-      categories: [],
+      categories: [
+        {
+          category_id: "c1",
+          name: "Dom",
+          current_pln: 300,
+          previous_pln: 200,
+          delta_pln: 100,
+        },
+      ],
     },
   });
   render(
@@ -40,6 +48,11 @@ it("requests the selected month and links each trend point to its own report", a
     "href",
     "/finances/reports?month=12&year=2026",
   );
+  const categoryLink = screen.getByRole("link", { name: "Dom" });
+  expect(categoryLink.getAttribute("href")).toContain(
+    "include_descendants=false",
+  );
+  expect(categoryLink.getAttribute("href")).toContain("date_from=2027-01-01");
   expect(api.get).toHaveBeenCalledWith("/finance/reports/monthly-comparison", {
     params: { month: 1, year: 2027 },
   });

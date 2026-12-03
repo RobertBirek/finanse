@@ -3,10 +3,7 @@ import { Link } from "react-router-dom";
 import api from "../../lib/api";
 import { formatPLN } from "../../lib/format";
 import { QueryFeedback } from "../QueryFeedback";
-import {
-  categoryTransactionsHref,
-  financePeriodSearch,
-} from "./useFinancePeriod";
+import { financePeriodSearch } from "./useFinancePeriod";
 
 interface Totals {
   month: number;
@@ -77,10 +74,7 @@ export function MonthlyComparison({
                   <li key={category.category_id}>
                     <Link
                       className="underline"
-                      to={categoryTransactionsHref(
-                        { month, year },
-                        category.category_id,
-                      )}
+                      to={categoryHref(month, year, category.category_id)}
                     >
                       {category.name}
                     </Link>
@@ -128,4 +122,20 @@ export function MonthlyComparison({
       </QueryFeedback>
     </section>
   );
+}
+
+function categoryHref(month: number, year: number, categoryId: string): string {
+  const start = `${year}-${String(month).padStart(2, "0")}-01`;
+  const end = `${year}-${String(month).padStart(2, "0")}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`;
+  const params = new URLSearchParams({
+    month: String(month),
+    year: String(year),
+    category_id: categoryId,
+    include_descendants: "false",
+    budget_accounts_only: "true",
+    date_basis: "purchase",
+    date_from: start,
+    date_to: end,
+  });
+  return `/finances/transactions?${params}`;
 }
