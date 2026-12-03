@@ -132,3 +132,12 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "rollback image changed"):
                 release.restore_application({}, "/exact/old.yaml", old, stable)
             compose.assert_not_called()
+
+
+def load_tests(loader, tests, pattern):
+    """The release CI selects this filename, so include migration safety tests too."""
+    if pattern == "test_release.py":
+        import test_migration_release
+
+        tests.addTests(loader.loadTestsFromModule(test_migration_release))
+    return tests
