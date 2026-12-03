@@ -437,11 +437,15 @@ def test_changed_symlink_cannot_become_reviewed_code(source):
         source.changes()
 
 
-def test_pure_policy_rejects_forged_scope_for_unrelated_operator():
+@pytest.mark.parametrize(("path", "reason"), [
+    ("ops/unrelated_release.py", "unknown_change_scope"),
+    ("ops/prepare_release.py", "tooling_scope_mismatch"),
+])
+def test_pure_policy_rejects_forged_scope_for_unrelated_operator(path, reason):
     policy = module("release_preflight_policy")
     change = policy.SourceChange(
         "backend",
-        "ops/prepare_release.py",
+        path,
         None,
         None,
         "100644",
@@ -458,12 +462,12 @@ def test_pure_policy_rejects_forged_scope_for_unrelated_operator():
     result = policy.classify(
         facts(
             policy,
-            {"backend": ("ops/prepare_release.py",), "worker": (), "frontend": ()},
+            {"backend": (path,), "worker": (), "frontend": ()},
             scope,
         )
     )
     assert result.action == "blocked"
-    assert result.reason_codes == ("unknown_change_scope",)
+    assert result.reason_codes == (reason,)
 
 
 @pytest.mark.parametrize("kind", ["candidate", "baseline", "bundle"])

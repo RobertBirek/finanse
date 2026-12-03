@@ -35,6 +35,30 @@ REVIEWED_NODE_CI_TRANSITION = (
     "15a67462ad13053766cc1359dc11142fc40a245c",
     "0ed9e79f0ab37b7163481e0fa1db1c99a6a3c9ef2f20214c18b7544bfda71ebe",
 )
+# Eligibility only for the exact reviewed ingress-release candidate transitions.
+# Scope proof, separately approved checker bytes and production preflight remain required.
+RECOVERED_INGRESS_TRANSITIONS = {
+    "ops/ingress-network-contract.yaml": (
+        "100644", "af45a8a69f2b663eea309bcaee9b5e0f1f2d666e", "100644",
+        "cde778eaf3c66a72253c935f46f44ae667fbad7d",
+        "3ddcb042282d34105450ae3fcff16781b24c1207f1474d28ca1448c0379bfd48",
+    ),
+    "ops/one-command/acceptance.compose.yaml": (
+        "100644", "aeba0fc38b278521da604fb7f21c65996a6d2289", "100644",
+        "ea80440567a38260bcd94af415f715096682ed13",
+        "86e8a3430b403050714f9335f4b12d1d6b9d44af75aa4bc231ca9dc87235f45a",
+    ),
+    "ops/one-command/build-and-test.sh": (
+        "100644", "8341c1340bedc1a71df4d0bc8c6e7de874496f9d", "100644",
+        "6d98e9594e49dbf8d9523b4073e996a2c00a0d48",
+        "d001c53175b7c9f52dc4c68fd95ecc7746e3f5202bd37c26b317ffd8375da722",
+    ),
+    "ops/prepare_release.py": (
+        "100755", "7af5b599d887a0f8a5ffc03f9591ef0fce1a9acb", "100755",
+        "2cbdf0eb0682b5078c545aaa8fa9a31ad419cf5f",
+        "13b80f0a828b594f9355051fa1c755cadacbe8f296dbc9fbea6bc694e2312ff6",
+    ),
+}
 TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     ".opencode/command/deploy.md",
     ".opencode/agent/personal-advisor.md",
@@ -49,6 +73,7 @@ TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     "ops/live-production/nginx.conf",
     "ops/live-production/vite-supervisor.cjs",
     "ops/live-production/worker.py",
+    *RECOVERED_INGRESS_TRANSITIONS,
 }
 DIGEST = re.compile(r"[0-9a-f]{64}")
 APP_GATES = (
@@ -248,6 +273,11 @@ def valid_tooling_change(value: object) -> bool:
         or value.path not in TOOLING_PATHS
     ):
         return False
+    if value.path in RECOVERED_INGRESS_TRANSITIONS:
+        return (
+            value.before_mode, value.before_blob, value.after_mode,
+            value.after_blob, value.after_sha256,
+        ) == RECOVERED_INGRESS_TRANSITIONS[value.path]
     if value.path == NODE_CI_PATH:
         return (
             value.before_mode == value.after_mode == "100644"
