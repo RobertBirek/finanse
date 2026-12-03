@@ -33,6 +33,22 @@ class BackupOutcomeUnknown(RuntimeError):
     """The backup timed out; descendants may still run and need investigation."""
 
 
+def hold_approved_lock(fd: int, path: Path) -> None:
+    """Hold an already opened lock file; caller owns its descriptor and lifetime."""
+    if type(fd) is not int or not 3 <= fd <= 999 or not path.is_absolute():
+        raise ValueError("Invalid lock input")
+    opened, expected = os.fstat(fd), path.lstat()
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or not stat.S_ISREG(expected.st_mode)
+        or opened.st_uid != os.geteuid()
+        or opened.st_mode & 0o022
+        or (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino)
+    ):
+        raise ValueError("Lock descriptor does not match the approved file")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def run_verified_backup(
     executable: Path,
     revision: str,
@@ -69,14 +85,7 @@ def run_verified_backup(
         or info.st_mode & 0o077
     ):
         raise ValueError("Backup evidence directory must be private and owned")
-    opened, expected = os.fstat(lock_fd), lock_path.lstat()
-    if (
-        not stat.S_ISREG(opened.st_mode)
-        or not stat.S_ISREG(expected.st_mode)
-        or (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino)
-    ):
-        raise ValueError("Backup lock descriptor does not match the approved file")
-    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    hold_approved_lock(lock_fd, lock_path)
     # Descendants may inherit stdout/stderr. Pipes could keep communicate()
     # waiting after a timeout even when the direct child has been killed.
     with (
@@ -368,3 +377,66 @@ def run_migration_phase(
             fence_application=fence_application,
         ),
     )
+
+
+def run_prepared_migration(
+    release: MigrationRelease,
+    controller: Controller,
+    config: dict,
+    applications: Mapping[str, Application],
+    stable: dict,
+    *,
+    deploy_lock_fd: int,
+    deploy_lock_path: Path,
+    backup_lock_fd: int,
+    backup_lock_path: Path,
+    backup_executable: Path,
+    evidence_directory: Path,
+    retained_migrators: Mapping[str, tuple[str, str]],
+    verify_approval: Callable[[], None],
+    fence_and_drain: Callable[[], None],
+    verify_fence_and_preflight: Callable[[dict], None],
+    inhibit_restore: Callable[[], None],
+    prepare_restore_runtime: Callable[[str, dict], None],
+    fence_application: Callable[[], None],
+) -> dict:
+    """Sequence externally approved gates; this is not a production entry point.
+
+    The operator must supply trusted executable and evidence pins, independently
+    verified approval and concrete fence/preflight implementations. Descriptors
+    stay owned by the caller on every outcome; an uncertain backup or migrator
+    must keep its locks and fence until investigated. Publishing release metadata
+    and opening the fence are deliberately outside this uninstalled prototype.
+    """
+    if not re.fullmatch(r"[a-f0-9]{40}", release.candidate_revision):
+        raise ValueError("An exact candidate revision is required")
+    verify_approval()
+    hold_approved_lock(deploy_lock_fd, deploy_lock_path)
+    hold_approved_lock(backup_lock_fd, backup_lock_path)
+    if os.fstat(deploy_lock_fd).st_ino == os.fstat(backup_lock_fd).st_ino and (
+        os.fstat(deploy_lock_fd).st_dev == os.fstat(backup_lock_fd).st_dev
+    ):
+        raise ValueError("Deploy and backup locks must be distinct")
+    fence_and_drain()
+    backup = run_verified_backup(
+        backup_executable,
+        release.candidate_revision,
+        release.previous_schema,
+        evidence_directory,
+        lock_fd=backup_lock_fd,
+        lock_path=backup_lock_path,
+    )
+    verify_fence_and_preflight(backup)
+    run_migration_phase(
+        release,
+        controller,
+        config,
+        applications,
+        stable,
+        migrator_log=evidence_directory / "migration.log",
+        retained_migrators=retained_migrators,
+        inhibit_restore=inhibit_restore,
+        prepare_restore_runtime=lambda schema: prepare_restore_runtime(schema, backup),
+        fence_application=fence_application,
+    )
+    return backup

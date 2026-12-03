@@ -9,8 +9,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from migration_operator import BackupOutcomeUnknown, run_verified_backup
+from migration_operator import (
+    BackupOutcomeUnknown,
+    run_prepared_migration,
+    run_verified_backup,
+)
+from migration_release import MigrationRelease
 
 
 class BackupLockHandoffTests(unittest.TestCase):
@@ -196,3 +202,134 @@ class BackupLockHandoffTests(unittest.TestCase):
                     os.kill(int(pid_file.read_text()), signal.SIGTERM)
                 except ProcessLookupError:
                     pass
+
+    def test_prepared_migration_stops_if_post_backup_gate_fails(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        approval, fence, preflight = (
+            Mock(),
+            Mock(),
+            Mock(side_effect=RuntimeError("drift")),
+        )
+        result = {"snapshot": "a" * 64}
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        with (
+            patch(
+                "migration_operator.run_verified_backup", return_value=result
+            ) as backup,
+            patch("migration_operator.run_migration_phase") as migrate,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "drift"):
+                run_prepared_migration(
+                    release,
+                    Mock(),
+                    {},
+                    {},
+                    {},
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy,
+                    backup_lock_fd=backup_fd,
+                    backup_lock_path=self.lock,
+                    backup_executable=self.root / "backup",
+                    evidence_directory=self.root,
+                    retained_migrators={},
+                    verify_approval=approval,
+                    fence_and_drain=fence,
+                    verify_fence_and_preflight=preflight,
+                    inhibit_restore=Mock(),
+                    prepare_restore_runtime=Mock(),
+                    fence_application=Mock(),
+                )
+            approval.assert_called_once()
+            fence.assert_called_once()
+            backup.assert_called_once()
+            preflight.assert_called_once_with(result)
+            migrate.assert_not_called()
+        self.assertFalse(self.lock_is_available_to_another_process())
+
+    def test_prepared_migration_rejects_missing_approval_before_fencing(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        fence = Mock()
+        with patch("migration_operator.run_verified_backup") as backup:
+            with self.assertRaisesRegex(RuntimeError, "approval"):
+                run_prepared_migration(
+                    release,
+                    Mock(),
+                    {},
+                    {},
+                    {},
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy,
+                    backup_lock_fd=backup_fd,
+                    backup_lock_path=self.lock,
+                    backup_executable=self.root / "backup",
+                    evidence_directory=self.root,
+                    retained_migrators={},
+                    verify_approval=Mock(side_effect=RuntimeError("approval")),
+                    fence_and_drain=fence,
+                    verify_fence_and_preflight=Mock(),
+                    inhibit_restore=Mock(),
+                    prepare_restore_runtime=Mock(),
+                    fence_application=Mock(),
+                )
+            fence.assert_not_called()
+            backup.assert_not_called()
+        self.assertTrue(self.lock_is_available_to_another_process())
+
+    def test_prepared_migration_keeps_locks_on_uncertain_backup(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        fence, preflight = Mock(), Mock()
+        with (
+            patch(
+                "migration_operator.run_verified_backup",
+                side_effect=BackupOutcomeUnknown("timeout"),
+            ),
+            patch("migration_operator.run_migration_phase") as migrate,
+        ):
+            with self.assertRaises(BackupOutcomeUnknown):
+                run_prepared_migration(
+                    release,
+                    Mock(),
+                    {},
+                    {},
+                    {},
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy,
+                    backup_lock_fd=backup_fd,
+                    backup_lock_path=self.lock,
+                    backup_executable=self.root / "backup",
+                    evidence_directory=self.root,
+                    retained_migrators={},
+                    verify_approval=Mock(),
+                    fence_and_drain=fence,
+                    verify_fence_and_preflight=preflight,
+                    inhibit_restore=Mock(),
+                    prepare_restore_runtime=Mock(),
+                    fence_application=Mock(),
+                )
+            fence.assert_called_once()
+            preflight.assert_not_called()
+            migrate.assert_not_called()
+        self.assertFalse(self.lock_is_available_to_another_process())
+        self.assertNotEqual(
+            subprocess.run(
+                ["flock", "-n", str(deploy), "true"], capture_output=True, check=False
+            ).returncode,
+            0,
+        )

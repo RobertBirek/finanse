@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from migration_operator import Application, run_migration_phase, run_verified_backup
+from migration_operator import Application, run_prepared_migration
 from migration_release import ApplicationRecovered, MigrationRelease, RecoveryRequired
 
 
@@ -91,6 +91,7 @@ def drill(interrupt):
             )
         )
         apps = {}
+        revisions = {"old": "1" * 40, "new": "2" * 40, "compat": "3" * 40}
         for rev in ("old", "new", "compat"):
             override = root / f"{rev}.json"
             override.write_text(
@@ -98,7 +99,7 @@ def drill(interrupt):
                     {"services": {"backend": {"labels": {"test.revision": rev}}}}
                 )
             )
-            apps[rev] = Application(
+            apps[revisions[rev]] = Application(
                 override,
                 {
                     service: {"tag": mutable_tag, "id": ident}
@@ -164,7 +165,8 @@ def drill(interrupt):
                 raise RuntimeError("synthetic candidate health failure")
             assert revision == "compat"
 
-        def runtime(schema):
+        def runtime(schema, backup):
+            assert backup == evidence
             assert sql("SELECT version_num FROM alembic_version") == schema
             marker.unlink(missing_ok=True)
 
@@ -177,6 +179,9 @@ def drill(interrupt):
         operation_lock.touch(mode=0o600)
         operation_fd = os.open(operation_lock, os.O_RDWR)
         fcntl.flock(operation_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deploy_lock = root / "deploy.lock"
+        deploy_lock.touch(mode=0o600)
+        deploy_fd = os.open(deploy_lock, os.O_RDWR)
         fake_backup = root / "synthetic-backup"
         evidence = {
             "snapshot": "a" * 64,
@@ -188,6 +193,7 @@ def drill(interrupt):
         fake_backup.write_text(
             "#!/usr/bin/python3\nimport fcntl,sys\n"
             "fcntl.flock(int(sys.argv[4]), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            f"assert sys.argv[1] == {revisions['new']!r} and sys.argv[2] == 'old_head'\n"
             f"print({json.dumps(json.dumps(evidence))})\n"
         )
         fake_backup.chmod(0o700)
@@ -201,36 +207,54 @@ def drill(interrupt):
             ),
             wait_smoke=smoke,
         )
+
+        def verify_synthetic_preflight(backup):
+            assert backup == evidence
+            assert sql("SELECT version_num FROM alembic_version") == "old_head"
+            assert not docker(
+                "ps",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={project}",
+                "--filter",
+                "label=com.docker.compose.service=backend",
+                "--filter",
+                "label=com.docker.compose.oneoff=False",
+            ).strip()
+
         try:
             docker("tag", "postgres:16-alpine", mutable_tag)
             compose({}, None, "up", "-d", "--wait", "postgres")
             sql(
                 "CREATE TABLE alembic_version(version_num text); INSERT INTO alembic_version VALUES ('old_head')"
             )
-            assert (
-                run_verified_backup(
-                    fake_backup,
-                    "a" * 40,
-                    "old_head",
-                    root,
-                    lock_fd=operation_fd,
-                    lock_path=operation_lock,
-                )
-                == evidence
-            )
             try:
-                run_migration_phase(
-                    MigrationRelease("old_head", "new_head", "old", "new", "compat"),
+                run_prepared_migration(
+                    MigrationRelease(
+                        "old_head",
+                        "new_head",
+                        revisions["old"],
+                        revisions["new"],
+                        revisions["compat"],
+                    ),
                     controller,
                     {"project": project},
                     apps,
                     {},
-                    migrator_log=root / "migration.log",
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy_lock,
+                    backup_lock_fd=operation_fd,
+                    backup_lock_path=operation_lock,
+                    backup_executable=fake_backup,
+                    evidence_directory=root,
                     retained_migrators={},
+                    verify_approval=lambda: None,
+                    fence_and_drain=lambda: None,
+                    verify_fence_and_preflight=verify_synthetic_preflight,
                     inhibit_restore=inhibitor.ensure,
                     prepare_restore_runtime=runtime,
                     fence_application=lambda: compose(
-                        {}, apps["new"].override, "stop", "backend"
+                        {}, apps[revisions["new"]].override, "stop", "backend"
                     ),
                 )
             except RecoveryRequired:
@@ -258,7 +282,7 @@ def drill(interrupt):
             except ApplicationRecovered as result:
                 assert (
                     not interrupt
-                    and result.revision == "compat"
+                    and result.revision == revisions["compat"]
                     and not marker.exists()
                 )
                 assert sql("SELECT version_num FROM alembic_version") == "new_head"
@@ -277,6 +301,7 @@ def drill(interrupt):
                 finally:
                     inhibitor.close()
                     os.close(operation_fd)
+                    os.close(deploy_fd)
 
 
 for interrupt in (True, False):
