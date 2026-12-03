@@ -48,11 +48,18 @@ it("requests the selected month and links each trend point to its own report", a
     "href",
     "/finances/reports?month=12&year=2026",
   );
-  const categoryLink = screen.getByRole("link", { name: "Dom" });
+  const categoryLink = screen.getByRole("link", {
+    name: "Wybrany miesiąc: Dom",
+  });
   expect(categoryLink.getAttribute("href")).toContain(
     "include_descendants=false",
   );
   expect(categoryLink.getAttribute("href")).toContain("date_from=2027-01-01");
+  expect(
+    screen
+      .getByRole("link", { name: "Poprzedni miesiąc: Dom" })
+      .getAttribute("href"),
+  ).toContain("date_from=2026-12-01");
   expect(api.get).toHaveBeenCalledWith("/finance/reports/monthly-comparison", {
     params: { month: 1, year: 2027 },
   });

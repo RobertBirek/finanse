@@ -72,15 +72,27 @@ export function MonthlyComparison({
               <ul aria-label="Zmiany wydatków według kategorii">
                 {query.data.categories.map((category) => (
                   <li key={category.category_id}>
+                    <strong>{category.name}</strong>
+                    {" · "}
                     <Link
                       className="underline"
+                      aria-label={`Poprzedni miesiąc: ${category.name}`}
+                      to={categoryHref(
+                        query.data.previous.month,
+                        query.data.previous.year,
+                        category.category_id,
+                      )}
+                    >
+                      {formatPLN(category.previous_pln)} PLN
+                    </Link>
+                    {" → "}
+                    <Link
+                      className="underline"
+                      aria-label={`Wybrany miesiąc: ${category.name}`}
                       to={categoryHref(month, year, category.category_id)}
                     >
-                      {category.name}
+                      {formatPLN(category.current_pln)} PLN
                     </Link>
-                    {" · "}
-                    {formatPLN(category.previous_pln)} →{" "}
-                    {formatPLN(category.current_pln)} PLN
                     {" · zmiana "}
                     {formatPLN(category.delta_pln)} PLN
                   </li>
