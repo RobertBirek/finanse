@@ -23,6 +23,7 @@ import {
 import { TRANSACTION_TYPES } from "../lib/transactionSearch";
 import { MonthPicker } from "../components/finance/MonthPicker";
 import { AccountStrip } from "../components/finance/AccountStrip";
+import { FinanceReviewQueue } from "../components/finance/FinanceReviewQueue";
 import { QueryFeedback } from "../components/QueryFeedback";
 import { PageHeader } from "../components/PageHeader";
 import {
@@ -51,9 +52,15 @@ export function Finances() {
     accounts.data?.map((account) => [account.id, account]),
   );
   const balance =
-    scope === "all"
-      ? summary.data?.balance_all_pln
-      : summary.data?.balance_budget_pln;
+    accounts.data === undefined
+      ? undefined
+      : accounts.data
+          .filter(
+            (account) =>
+              account.is_active !== false &&
+              (scope === "all" || account.is_budget_account),
+          )
+          .reduce((total, account) => total + account.balance_pln, 0);
   const balanceLabel =
     scope === "all" ? "Saldo aktywnych kont" : "Saldo kont budżetowych";
   const budgetPreview = (budgets.data?.items ?? [])
@@ -90,10 +97,10 @@ export function Finances() {
             </div>
           </div>
           <QueryFeedback
-            loading={summary.isLoading}
-            error={summary.isError}
+            loading={accounts.isLoading}
+            error={accounts.isError}
             errorMessage="Nie udało się pobrać salda."
-            onRetry={summary.refetch}
+            onRetry={accounts.refetch}
           >
             <output className="finance-balance" aria-label={balanceLabel}>
               {balance === undefined ? "—" : formatPLN(balance)}{" "}
@@ -143,6 +150,7 @@ export function Finances() {
           </QueryFeedback>
         </section>
       </div>
+      <FinanceReviewQueue />
       <AccountStrip mode="links" periodSearch={periodSearch} />
       <section className="my-6" aria-labelledby="finance-month-heading">
         <div className="finance-section-heading flex-wrap">
@@ -230,13 +238,17 @@ export function Finances() {
                       ? "—"
                       : `${formatPLN(budgets.data.remaining_pln)} PLN`}
                   </strong>
-                  <Link to="/settings/finances/budgets">
+                  <Link to={`/settings/finances/budgets${periodSearch}`}>
                     Ustawienia limitów →
                   </Link>
                 </div>
               ) : (
                 <div className="space-y-2 text-sm">
-                  <p className="text-gray-500">Brak zdefiniowanych limitów.</p>
+                  <p className="text-gray-500">
+                    {budgets.data?.history_available === false
+                      ? "Brak historycznego planu dla tego miesiąca."
+                      : "Brak zdefiniowanych limitów."}
+                  </p>
                   <Link
                     className="inline-block underline"
                     to={`/settings/finances/budgets${periodSearch}#new-budget`}

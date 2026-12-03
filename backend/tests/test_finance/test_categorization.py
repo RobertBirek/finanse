@@ -374,7 +374,7 @@ async def test_manual_confirmation_imported_target_and_date_budget_preserved(db_
     await db_session.flush()
     before_dates = columns(metadata)
     await service.create_budget(
-        db_session, owner, CategoryBudgetCreate(category_id=food.id, amount_pln=10000)
+        db_session, owner, CategoryBudgetCreate(category_id=food.id, amount_pln=10000, effective_month=date(2026, 1, 1))
     )
     await db_session.commit()
     async with client_for(db_session, owner) as client:

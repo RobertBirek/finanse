@@ -28,6 +28,10 @@ function LocationDisplay() {
   );
 }
 
+vi.mock("../components/finance/FinanceReviewQueue", () => ({
+  FinanceReviewQueue: () => null,
+}));
+
 vi.mock("../api/finance", () => ({
   useCategories: () => ({ data: [] }),
   splitAccounts: (accounts: Array<{ is_budget_account: boolean }>) => ({
@@ -35,6 +39,7 @@ vi.mock("../api/finance", () => ({
     informational: accounts.filter((account) => !account.is_budget_account),
   }),
   useAccounts,
+  useReconciliationHistory: () => ({ data: [] }),
   useCashflowForecast,
   useFinancialSummary,
   useTransactions,

@@ -114,3 +114,134 @@ async def test_scenario_http_validates_input_and_does_not_write_or_call_openai(m
     forecast.assert_awaited_with(db, owner.id)
     assert db.mock_calls == []
     model.assert_not_awaited()
+
+
+def test_installments_split_minor_units_and_keep_end_of_month():
+    from decimal import Decimal
+
+    from app.finance.cashflow_scenario import installment_payments
+
+    assert installment_payments(
+        start=date(2028, 1, 31),
+        amount_minor=1001,
+        count=3,
+        rate=Decimal("4.0"),
+        fee_pln_minor=25,
+    ) == [
+        (date(2028, 1, 31), 1361),
+        (date(2028, 2, 29), 1336),
+        (date(2028, 3, 31), 1332),
+    ]
+
+
+def test_installment_conversion_uses_decimal_half_even():
+    from decimal import Decimal
+
+    from app.finance.cashflow_scenario import installment_payments
+
+    assert installment_payments(
+        start=date(2026, 11, 2), amount_minor=3, count=2, rate=Decimal("0.5")
+    ) == [(date(2026, 11, 2), 1), (date(2026, 12, 2), 0)]
+
+    with pytest.raises(ValueError, match="mniejsza niż jeden grosz"):
+        installment_payments(
+            start=date(2026, 11, 2), amount_minor=1, count=1, rate=Decimal("0.001")
+        )
+
+
+def test_installments_beyond_forecast_are_explicit_and_do_not_change_forecast():
+    from app.finance.cashflow_scenario import simulate_payments
+
+    result = simulate_payments(
+        _forecast(),
+        payments=[
+            (date(2026, 11, 2), 1000),
+            (date(2026, 12, 2), 1000),
+        ],
+    )
+    assert result.scenario_minimum.projected_balance_pln == 11000
+    assert result.installments_outside_forecast == 1
+    assert result.excluded_obligation_reasons == ["recurring_amount_unknown"]
+
+
+async def test_finance_scenario_endpoint_converts_and_keeps_incomplete_forecast(monkeypatch):
+    from app.finance import router as finance_routes
+
+    owner = SimpleNamespace(id=uuid4())
+    db = AsyncMock()
+    forecast = AsyncMock(return_value=_forecast())
+    monkeypatch.setattr(finance_routes, "get_cashflow_forecast", forecast)
+    app = FastAPI()
+    app.include_router(finance_routes.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: owner
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/cashflow/scenario",
+            json={
+                "expense_date": "2026-11-02",
+                "amount_minor": 1000,
+                "currency": "EUR",
+                "installments": 2,
+                "fx_rate": "4.25",
+                "fee_pln_minor": 100,
+            },
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["scenario_minimum"]["projected_balance_pln"] == 9775
+        assert body["installments_outside_forecast"] == 1
+        assert body["excluded_obligation_reasons"] == ["recurring_amount_unknown"]
+        invalid = await client.post(
+            "/cashflow/scenario",
+            json={
+                "expense_date": "2026-11-02",
+                "amount_minor": 1000,
+                "currency": "PLN",
+                "fx_rate": "4.25",
+            },
+        )
+        assert invalid.status_code == 422
+        excessive_precision = await client.post(
+            "/cashflow/scenario",
+            json={"expense_date": "2026-11-02", "amount_minor": 1000,
+                  "currency": "EUR", "fx_rate": "4.1234567"},
+        )
+        assert excessive_precision.status_code == 422
+    forecast.assert_awaited_once_with(db, owner.id)
+    assert db.mock_calls == []
+
+
+async def test_reference_rate_uses_provider_date_and_closes_client(monkeypatch):
+    from app.finance import router as finance_routes
+    from app.finance.nbp_rates import NbpRate
+
+    provider = SimpleNamespace(
+        get_rate=AsyncMock(
+            return_value=NbpRate(
+                rate=4.25, effective_date=date(2026, 11, 30), source="nbp_previous_business_day"
+            )
+        ),
+        close=AsyncMock(),
+    )
+    monkeypatch.setattr(finance_routes, "NbpRateProvider", lambda: provider)
+    monkeypatch.setattr(finance_routes, "_local_today", lambda: date(2026, 12, 1))
+    app = FastAPI()
+    app.include_router(finance_routes.router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=uuid4())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/cashflow/reference-rate/EUR")
+        assert response.status_code == 200
+        assert response.json() == {
+            "currency": "EUR",
+            "rate": "4.25",
+            "effective_date": "2026-11-30",
+            "source": "nbp_previous_business_day",
+        }
+        provider.get_rate.return_value = None
+        assert (await client.get("/cashflow/reference-rate/USD")).status_code == 503
+    assert provider.close.await_count == 2

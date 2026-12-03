@@ -491,7 +491,9 @@ async def test_missing_coverage_or_recurring_amount_hides_daily_limit(
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_forecast_includes_budget_summary(db_session) -> None:
-    user_id = uuid.uuid4()
+    from tests.test_finance.test_bill_payments import create_owner
+
+    user_id = await create_owner(db_session)
     food = await create_category(
         db_session, user_id, CategoryCreate(name="Jedzenie", type="expense")
     )
@@ -499,10 +501,10 @@ async def test_forecast_includes_budget_summary(db_session) -> None:
         db_session, user_id, CategoryCreate(name="Zdrowie", type="expense")
     )
     await create_budget(
-        db_session, user_id, CategoryBudgetCreate(category_id=food.id, amount_pln=100_000)
+        db_session, user_id, CategoryBudgetCreate(category_id=food.id, amount_pln=100_000, effective_month=date(2026, 8, 1))
     )
     await create_budget(
-        db_session, user_id, CategoryBudgetCreate(category_id=health.id, amount_pln=50_000)
+        db_session, user_id, CategoryBudgetCreate(category_id=health.id, amount_pln=50_000, effective_month=date(2026, 8, 1))
     )
 
     forecast = await get_cashflow_forecast(db_session, user_id, today=date(2026, 8, 14))

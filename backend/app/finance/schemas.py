@@ -704,6 +704,7 @@ class CashflowSuggestion(BaseModel):
     ]
     included_in_forecast: bool
     actual_transaction_id: uuid.UUID | None = None
+    resolution: Literal["linked", "not_performed"] | None = None
     exclusion_reasons: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -758,10 +759,12 @@ class CashflowForecastResponse(BaseModel):
 class CategoryBudgetCreate(BaseModel):
     category_id: uuid.UUID
     amount_pln: int = Field(gt=0)
+    effective_month: dt.date | None = None
 
 
 class CategoryBudgetUpdate(BaseModel):
     amount_pln: int = Field(gt=0)
+    effective_month: dt.date | None = None
 
 
 class CategoryBudgetResponse(BaseModel):
@@ -782,6 +785,7 @@ class BudgetStatusItem(BaseModel):
 
 
 class BudgetStatusResponse(BaseModel):
+    history_available: bool = True
     month: int
     year: int
     items: list[BudgetStatusItem]

@@ -52,7 +52,7 @@ def payload(account, category, **updates):
 async def test_partial_refund_reduces_expense_budget_and_restores_balance(db_session):
     db = db_session
     owner, account, category = await setup(db)
-    await create_budget(db, owner, CategoryBudgetCreate(category_id=category.id, amount_pln=60000))
+    await create_budget(db, owner, CategoryBudgetCreate(category_id=category.id, amount_pln=60000, effective_month=date(2026, 11, 1)))
     await create_expense_transaction(
         db, owner, account.id, category.id, amount=50000, txn_date=date(2026, 11, 1)
     )

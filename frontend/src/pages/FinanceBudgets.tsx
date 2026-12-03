@@ -20,6 +20,7 @@ import { MonthPicker } from "../components/finance/MonthPicker";
 import { CategoryPicker } from "../components/finance/CategoryPicker";
 import {
   categoryTransactionsHref,
+  financePeriodSearch,
   useFinancePeriod,
 } from "../components/finance/useFinancePeriod";
 import { ExpenseDateBasis } from "../components/finance/TransactionDateLabel";
@@ -43,7 +44,8 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
   const [editAmount, setEditAmount] = useState("");
   const [editValidationError, setEditValidationError] = useState(false);
 
-  const budgetsQuery = useBudgets(configure);
+  const effectiveMonth = `${period.year}-${String(period.month).padStart(2, "0")}-01`;
+  const budgetsQuery = useBudgets(configure, effectiveMonth);
   const statusQuery = useBudgetStatus(period);
   const categoriesQuery = useCategories();
   const colors = categoryColorMap(categoriesQuery.data ?? []);
@@ -61,16 +63,23 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
   );
 
   const amountInGrosze = parsePlnToGrosze(amount);
-  const canSubmit = !!categoryId && amountInGrosze !== null;
+  const canSubmit =
+    !!categoryId &&
+    amountInGrosze !== null &&
+    statusQuery.data?.history_available !== false;
 
   const createError = apiErrorDetail(createBudget.error);
   const updateError = apiErrorDetail(updateBudget.error);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!categoryId || amountInGrosze === null) return;
+    if (!canSubmit || !categoryId || amountInGrosze === null) return;
     createBudget.mutate(
-      { category_id: categoryId, amount_pln: amountInGrosze },
+      {
+        category_id: categoryId,
+        amount_pln: amountInGrosze,
+        effective_month: effectiveMonth,
+      },
       {
         onSuccess: () => {
           setCategoryId("");
@@ -83,7 +92,7 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
   function handleDelete(budgetId: string, name: string) {
     if (deleteBudget.isPending) return;
     if (window.confirm(`Usunąć budżet dla "${name}"?`)) {
-      deleteBudget.mutate(budgetId);
+      deleteBudget.mutate({ id: budgetId, effective_month: effectiveMonth });
     }
   }
 
@@ -100,7 +109,7 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
       return;
     }
     updateBudget.mutate(
-      { id: budgetId, amount_pln: grosze },
+      { id: budgetId, amount_pln: grosze, effective_month: effectiveMonth },
       { onSuccess: () => setEditingBudgetId(null) },
     );
   }
@@ -116,7 +125,7 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
           <ExpenseDateBasis />
           <Link
             className="mb-4 inline-block text-sm text-advisor-700"
-            to="/settings/finances/budgets"
+            to={`/settings/finances/budgets${financePeriodSearch(period)}`}
           >
             Zmień limity w ustawieniach →
           </Link>
@@ -126,10 +135,12 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
       <section className="card mb-4">
         <h2 className="mb-2 text-lg font-semibold text-white">Budżety</h2>
         <p className="mb-4 text-xs text-gray-500">
-          Bieżące limity porównujemy z wydatkami z wybranego miesiąca. Limity
-          podkategorii mieszczą się w limicie kategorii nadrzędnej.
+          Limity obowiązujące w wybranym miesiącu porównujemy z wydatkami.
+          Zmiany obowiązują od wybranego miesiąca. Limity podkategorii mieszczą
+          się w limicie kategorii nadrzędnej.
         </p>
-        {statusQuery.data?.total_budget_pln !== undefined &&
+        {statusQuery.data?.history_available !== false &&
+        statusQuery.data?.total_budget_pln !== undefined &&
         statusQuery.data.total_spent_pln !== undefined &&
         statusQuery.data.remaining_pln !== undefined ? (
           <div className="mb-5 grid grid-cols-3 gap-3 border-b border-gray-800 pb-4 text-sm">
@@ -168,7 +179,9 @@ export function FinanceBudgets({ configure = true }: { configure?: boolean }) {
           </p>
         ) : (statusQuery.data?.items.length ?? 0) === 0 ? (
           <p className="py-4 text-sm text-gray-500">
-            Brak budżetów w tym miesiącu.
+            {statusQuery.data?.history_available === false
+              ? "Brak historycznego planu dla tego miesiąca."
+              : "Brak budżetów w tym miesiącu."}
           </p>
         ) : (
           <div className="space-y-4">

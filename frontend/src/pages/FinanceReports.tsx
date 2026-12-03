@@ -8,6 +8,7 @@ import { MonthPicker } from "../components/finance/MonthPicker";
 import { SummaryCard } from "../components/finance/SummaryCard";
 import { PageHeader } from "../components/PageHeader";
 import { useFinancePeriod } from "../components/finance/useFinancePeriod";
+import { MonthlyComparison } from "../components/finance/MonthlyComparison";
 import { ExpenseDateBasis } from "../components/finance/TransactionDateLabel";
 
 export function FinanceReports() {
@@ -63,6 +64,7 @@ export function FinanceReports() {
         </p>
       )}
 
+      <MonthlyComparison {...period} />
       <CategorySpendTree
         title="Wydatki według kategorii"
         summary={categorySummary.data}

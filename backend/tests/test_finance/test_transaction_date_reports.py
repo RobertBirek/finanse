@@ -23,10 +23,10 @@ async def split_expense(db, owner):
     food = await service.create_category(db, owner, CategoryCreate(name="Food", type="expense"))
     home = await service.create_category(db, owner, CategoryCreate(name="Home", type="expense"))
     await service.create_budget(
-        db, owner, CategoryBudgetCreate(category_id=food.id, amount_pln=10000)
+        db, owner, CategoryBudgetCreate(category_id=food.id, amount_pln=10000, effective_month=date(2026, 1, 1))
     )
     await service.create_budget(
-        db, owner, CategoryBudgetCreate(category_id=home.id, amount_pln=10000)
+        db, owner, CategoryBudgetCreate(category_id=home.id, amount_pln=10000, effective_month=date(2026, 1, 1))
     )
     txn = await service.create_transaction(
         db,

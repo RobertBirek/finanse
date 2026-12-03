@@ -14,6 +14,8 @@ import {
 import { formatPLN } from "../lib/format";
 import { formatCalendarDate, localTodayIso } from "../lib/date";
 import { CashflowForecast } from "../components/finance/CashflowForecast";
+import { FinanceScenario } from "../components/finance/FinanceScenario";
+import { OccurrenceResolution } from "../components/finance/OccurrenceResolution";
 import { CashflowSettingsForm } from "../components/finance/CashflowSettingsForm";
 import { ConfirmScheduledItemDialog } from "../components/finance/ConfirmScheduledItemDialog";
 import { ScheduledItemForm } from "../components/finance/ScheduledItemForm";
@@ -71,7 +73,7 @@ export function FinanceCashflow({
   );
   const otherSuggestions = suggestions.filter(
     (suggestion) =>
-      suggestion.status !== "matched_actual" &&
+      (suggestion.status !== "matched_actual" || suggestion.resolution) &&
       !confirmable.includes(suggestion),
   );
   const itemForDialog =
@@ -100,8 +102,11 @@ export function FinanceCashflow({
           forecast={forecast.data}
           loading={forecast.isLoading}
           error={forecast.isError}
+          onRetry={forecast.refetch}
         />
       ) : null}
+
+      {!configure || settingsSection === "all" ? <FinanceScenario /> : null}
 
       {configure && settingsSection !== "schedules" ? (
         <CashflowSettingsForm />
@@ -178,6 +183,9 @@ export function FinanceCashflow({
                     className="card flex flex-wrap items-center justify-between gap-3 p-4"
                   >
                     <ForecastSuggestionDetails suggestion={suggestion} />
+                    {suggestion.resolution && (
+                      <OccurrenceResolution suggestion={suggestion} />
+                    )}
                     <button
                       type="button"
                       className="btn-primary"
@@ -207,6 +215,7 @@ export function FinanceCashflow({
                 className="card flex flex-wrap items-center justify-between gap-3 p-4"
               >
                 <ForecastSuggestionDetails suggestion={suggestion} />
+                <OccurrenceResolution suggestion={suggestion} />
                 {suggestion.financial_document_id ? (
                   <Link
                     className="btn-secondary"

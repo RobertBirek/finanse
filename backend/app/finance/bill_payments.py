@@ -154,6 +154,13 @@ async def allocate_payment(
         if bill.version != data.version:
             raise RuntimeError("version_conflict")
         _, posting = await _locked_payment(db, user_id, data.posting_id)
+        from app.finance.models import RecurringOccurrenceResolution
+
+        if await db.scalar(select(RecurringOccurrenceResolution.id).where(
+            RecurringOccurrenceResolution.user_id == user_id,
+            RecurringOccurrenceResolution.transaction_id == posting.transaction_id,
+        ).limit(1)):
+            raise ValueError("payment_linked_to_recurring_occurrence")
         conflicts = await _recurring_conflicts(db, user_id, bill, posting)
         if conflicts and data.confirm_recurring_conflict is not True:
             raise ValueError("recurring_conflict_confirmation_required")

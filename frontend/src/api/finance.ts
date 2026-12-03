@@ -244,6 +244,7 @@ export interface BudgetStatusItem {
 }
 
 export interface BudgetStatusResponse {
+  history_available?: boolean;
   month: number;
   year: number;
   items: BudgetStatusItem[];
@@ -348,6 +349,7 @@ type CashflowSuggestionCommon = {
   status: CashflowStatus;
   included_in_forecast: boolean;
   actual_transaction_id: string | null;
+  resolution?: "linked" | "not_performed" | null;
   source_key: string;
   exclusion_reasons: string[];
 };
@@ -547,6 +549,9 @@ function invalidateCashflowMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "transactions"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "summary"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
 }
 
 function normalizeScheduledFinanceItemInput(
@@ -576,6 +581,54 @@ export function useBalanceReconciliation() {
           difference_minor: string;
         }>(`/finance/accounts/${account}/balance-reconciliation`, data)
       ).data,
+  });
+}
+
+export interface SavedBalanceReconciliation {
+  id: string;
+  day: string;
+  currency: string;
+  ledger_minor: string;
+  statement_minor: string;
+  difference_minor: string;
+  created_at: string;
+  stale: boolean;
+}
+
+export function useReconciliationHistory(account: string) {
+  return useQuery({
+    queryKey: ["finance", "reconciliation-history", account],
+    enabled: Boolean(account),
+    queryFn: async () =>
+      (
+        await api.get<SavedBalanceReconciliation[]>(
+          `/finance/accounts/${account}/balance-reconciliation/history`,
+        )
+      ).data,
+  });
+}
+
+export function useSaveReconciliation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      account,
+      ...data
+    }: {
+      account: string;
+      day: string;
+      statement_minor: string;
+    }) =>
+      (
+        await api.post<SavedBalanceReconciliation>(
+          `/finance/accounts/${account}/balance-reconciliation/history`,
+          data,
+        )
+      ).data,
+    onSuccess: (_record, variables) =>
+      queryClient.invalidateQueries({
+        queryKey: ["finance", "reconciliation-history", variables.account],
+      }),
   });
 }
 
@@ -673,6 +726,9 @@ function invalidateCategoryMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "receipt-items"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "receipt-payment"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   invalidateFinanceLedger(queryClient);
 }
 
@@ -827,12 +883,18 @@ export function useAccountTransactions(
 }
 
 export function invalidateFinanceLedger(queryClient: QueryClient) {
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "reconciliation-history"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "credit-card"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "credit-cards"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "transactions"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "accounts"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "summary"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "budget-status"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "cashflow"] });
 }
@@ -1104,15 +1166,20 @@ function invalidateBudgetMutationQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ["finance", "budgets"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "budget-status"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "category-summary"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "monthly-comparison"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "cashflow"] });
 }
 
-export function useBudgets(enabled = true) {
+export function useBudgets(enabled = true, effectiveMonth?: string) {
   return useQuery({
     enabled,
-    queryKey: ["finance", "budgets"],
+    queryKey: ["finance", "budgets", effectiveMonth],
     queryFn: async () => {
-      const { data } = await api.get<CategoryBudget[]>("/finance/budgets");
+      const { data } = await api.get<CategoryBudget[]>("/finance/budgets", {
+        params: { effective_month: effectiveMonth },
+      });
       return data;
     },
   });
@@ -1121,7 +1188,11 @@ export function useBudgets(enabled = true) {
 export function useCreateBudget() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (budget: { category_id: string; amount_pln: number }) => {
+    mutationFn: async (budget: {
+      category_id: string;
+      amount_pln: number;
+      effective_month?: string;
+    }) => {
       const { data } = await api.post<CategoryBudget>(
         "/finance/budgets",
         budget,
@@ -1138,13 +1209,15 @@ export function useUpdateBudget() {
     mutationFn: async ({
       id,
       amount_pln,
+      effective_month,
     }: {
       id: string;
       amount_pln: number;
+      effective_month?: string;
     }) => {
       const { data } = await api.patch<CategoryBudget>(
         `/finance/budgets/${id}`,
-        { amount_pln },
+        { amount_pln, effective_month },
       );
       return data;
     },
@@ -1155,8 +1228,16 @@ export function useUpdateBudget() {
 export function useDeleteBudget() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      await api.delete(`/finance/budgets/${id}`);
+    mutationFn: async ({
+      id,
+      effective_month,
+    }: {
+      id: string;
+      effective_month?: string;
+    }) => {
+      await api.delete(`/finance/budgets/${id}`, {
+        params: { effective_month },
+      });
     },
     onSuccess: () => invalidateBudgetMutationQueries(queryClient),
   });

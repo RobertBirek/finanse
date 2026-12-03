@@ -22,6 +22,7 @@ from app.finance.models import (
     FinancialTransaction,
     Posting,
     RecurringOccurrenceCoverage,
+    RecurringOccurrenceResolution,
     ScheduledFinanceItem,
 )
 from app.finance.queries import get_account
@@ -180,6 +181,13 @@ async def update_scheduled_item(
     if item is None:
         return None
     if await db.scalar(
+        select(RecurringOccurrenceResolution.id).where(
+            RecurringOccurrenceResolution.user_id == user_id,
+            RecurringOccurrenceResolution.scheduled_item_id == item.id,
+        ).limit(1)
+    ):
+        raise ValueError("Scheduled item has an occurrence decision; clear it before changing")
+    if await db.scalar(
         select(RecurringOccurrenceCoverage.id)
         .where(
             RecurringOccurrenceCoverage.user_id == user_id,
@@ -231,6 +239,13 @@ async def delete_scheduled_item(db: AsyncSession, user_id: uuid.UUID, item_id: u
     if item is None:
         return False
     if await db.scalar(
+        select(RecurringOccurrenceResolution.id).where(
+            RecurringOccurrenceResolution.user_id == user_id,
+            RecurringOccurrenceResolution.scheduled_item_id == item.id,
+        ).limit(1)
+    ):
+        raise ValueError("Scheduled item has an occurrence decision; clear it before deleting")
+    if await db.scalar(
         select(RecurringOccurrenceCoverage.id)
         .where(
             RecurringOccurrenceCoverage.user_id == user_id,
@@ -279,6 +294,7 @@ def _actuals_query(
         .join(category_posting, category_posting.transaction_id == FinancialTransaction.id)
         .where(
             FinancialTransaction.user_id == user_id,
+            FinancialTransaction.is_pending.is_(False),
             tuple_(*key_fields).in_(keys),
             account_posting.category_id.is_(None),
             category_posting.account_id.is_(None),
@@ -484,7 +500,23 @@ async def get_cashflow_forecast(
         today + timedelta(days=offset): 0 for offset in range(settings.forecast_horizon_days)
     }
     suggestions: list[CashflowSuggestion] = []
-    consumed_actuals = set(confirmed.values())
+    resolutions = {
+        (resolution.scheduled_item_id, resolution.occurrence_date): resolution
+        for resolution in (await db.scalars(
+            select(RecurringOccurrenceResolution).where(RecurringOccurrenceResolution.user_id == user_id)
+        )).all()
+    }
+    # Reserve explicit decisions even when their occurrences have left this forecast window.
+    consumed_actuals = {row.transaction_id for row in resolutions.values() if row.transaction_id}
+    consumed_actuals.update(
+        transaction_id for transaction_id in await db.scalars(
+            select(FinanceCommandReceipt.entity_id).where(
+                FinanceCommandReceipt.user_id == user_id,
+                FinanceCommandReceipt.action == SCHEDULE_CONFIRM_ACTION,
+                FinanceCommandReceipt.entity_id.is_not(None),
+            )
+        ) if transaction_id is not None
+    )
     candidates: dict[str, set[uuid.UUID]] = {}
     candidate_counts: dict[uuid.UUID, int] = defaultdict(int)
     for item, due_date in occurrences:
@@ -493,6 +525,7 @@ async def get_cashflow_forecast(
         if (
             occurrence_key in confirmed
             or (item.id, due_date) in bill_projection.covered_occurrences
+            or (item.id, due_date) in resolutions
         ):
             continue
         amount = (
@@ -513,7 +546,8 @@ async def get_cashflow_forecast(
         occurrence_key = _occurrence_key(item.id, due_date)
         key = _actual_key(item)
         amount = item.fixed_amount_pln if item.amount_method == "fixed" else estimates.get(key)
-        actual_id = confirmed.get(occurrence_key)
+        resolution = resolutions.get((item.id, due_date))
+        actual_id = confirmed.get(occurrence_key) or (resolution.transaction_id if resolution else None)
         matching = candidates.get(occurrence_key, set())
         exclusion_reasons: list[str] = []
         included = False
@@ -530,6 +564,15 @@ async def get_cashflow_forecast(
         elif (item.id, due_date) in bill_projection.covered_occurrences:
             status = "matched_actual"
             exclusion_reasons = ["covered_by_financial_document"]
+        elif resolution is not None and resolution.decision == "not_performed":
+            if amount is None:
+                status = "amount_unknown"
+                exclusion_reasons = ["recurring_amount_unknown"]
+            else:
+                status = "due" if due_date >= today else "overdue"
+                included = True
+                direction = 1 if item.type == "income" else -1
+                day_changes[max(today, due_date)] += direction * amount
         elif len(matching) == 1 and candidate_counts[next(iter(matching))] == 1:
             status = "matched_actual"
             actual_id = next(iter(matching))
@@ -561,6 +604,7 @@ async def get_cashflow_forecast(
                 status=status,
                 included_in_forecast=included,
                 actual_transaction_id=actual_id,
+                resolution=cast(Literal["linked", "not_performed"], resolution.decision) if resolution else None,
                 exclusion_reasons=exclusion_reasons,
             )
         )
@@ -817,5 +861,17 @@ async def confirm_scheduled_item(
     receipt.request_hash = digest(confirmation)
     receipt.response_json = confirmation
     receipt.entity_id = transaction.id
+    resolution = await db.scalar(select(RecurringOccurrenceResolution).where(
+        RecurringOccurrenceResolution.user_id == user_id,
+        RecurringOccurrenceResolution.scheduled_item_id == item.id,
+        RecurringOccurrenceResolution.occurrence_date == suggestion.due_date,
+        RecurringOccurrenceResolution.decision == "not_performed",
+    ))
+    if resolution is not None:
+        from app.audit.service import log_event
+
+        await log_event(db, user_id, "recurring_occurrence", f"{item.id}:{suggestion.due_date}",
+                        "confirmed_after_not_performed", new_state={"transaction_id": str(transaction.id)})
+        await db.delete(resolution)
     await db.flush()
     return transaction

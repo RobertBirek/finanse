@@ -14,6 +14,10 @@ vi.mock("../api/finance", () => ({
   useFinancialSummary,
 }));
 
+vi.mock("../components/finance/MonthlyComparison", () => ({
+  MonthlyComparison: () => null,
+}));
+
 vi.mock("../components/finance/CategorySpendTree", () => ({
   CategorySpendTree: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));

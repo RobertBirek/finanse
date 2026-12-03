@@ -54,3 +54,27 @@ async def test_statement_balance_uses_booked_history_and_owner_scope(
         }
     async with client_for(db_session, other) as client:
         assert (await client.post(path, json={"day": "2026-01-10", "statement_minor": "0"})).status_code == 404
+
+
+async def test_saved_history_is_owner_scoped_and_becomes_stale_after_ledger_change(
+    db_session: AsyncSession,
+) -> None:
+    owner = await create_owner(db_session)
+    other = await create_owner(db_session)
+    account = await create_account(db_session, owner, AccountCreate(name="Test", type="checking"))
+    booked = await add_history(db_session, owner, account)
+    booked.date = date(2026, 1, 10)
+    await db_session.commit()
+    path = f"/api/finance/accounts/{account.id}/balance-reconciliation/history"
+    async with client_for(db_session, owner) as client:
+        saved = await client.post(path, json={"day": "2026-01-10", "statement_minor": "-100"})
+        assert saved.status_code == 201
+        assert saved.json()["difference_minor"] == "0"
+        assert saved.json()["stale"] is False
+        assert (await client.get(path)).json()[0]["stale"] is False
+        booked.date = date(2026, 1, 11)
+        await db_session.commit()
+        assert (await client.get(path)).json()[0]["stale"] is True
+    async with client_for(db_session, other) as client:
+        assert (await client.get(path)).status_code == 404
+        assert (await client.post(path, json={"day": "2026-01-10", "statement_minor": "0"})).status_code == 404

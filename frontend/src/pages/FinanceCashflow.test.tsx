@@ -3,6 +3,17 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FinanceCashflow } from "./FinanceCashflow";
 
+vi.mock("../components/finance/FinanceScenario", () => ({
+  FinanceScenario: () => <div>Symulator wydatku i rat</div>,
+}));
+
+vi.mock("../components/finance/OccurrenceResolutionHistory", () => ({
+  OccurrenceResolutionHistory: () => null,
+}));
+vi.mock("../components/finance/OccurrenceResolution", () => ({
+  OccurrenceResolution: () => null,
+}));
+
 const hooks = vi.hoisted(() => ({
   useAccounts: vi.fn(),
   useCategories: vi.fn(),

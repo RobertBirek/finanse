@@ -90,6 +90,15 @@ async def _write_category_parts(
     db: AsyncSession, ctx: LedgerContext, parts: list[CategorizationPart]
 ) -> None:
     """Private ledger writer. Caller must validate authority and hold context locks."""
+    from app.finance.models import RecurringOccurrenceResolution
+
+    if await db.scalar(select(RecurringOccurrenceResolution.id).where(
+        RecurringOccurrenceResolution.user_id == ctx.txn.user_id,
+        RecurringOccurrenceResolution.transaction_id == ctx.txn.id,
+    ).limit(1)):
+        raise CategorizationError(
+            "protected", "Cofnij powiązanie z harmonogramem przed zmianą kategorii."
+        )
     account = next(p for p in ctx.txn.postings if p.account_id)
     account_before = columns(account)
     available = sorted([p for p in ctx.txn.postings if p.category_id], key=lambda p: str(p.id))

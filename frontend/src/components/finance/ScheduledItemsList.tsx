@@ -7,6 +7,7 @@ import {
   type ScheduledFinanceItem,
 } from "../../api/finance";
 import { formatPLN } from "../../lib/format";
+import { OccurrenceResolutionHistory } from "./OccurrenceResolutionHistory";
 
 function apiErrorDetail(error: unknown): string | null {
   if (!error) return null;
@@ -179,6 +180,7 @@ export function ScheduledItemsList({
                 </button>
               </div>
             ) : null}
+            {onEdit ? <OccurrenceResolutionHistory itemId={item.id} /> : null}
             {toggleError || deleteErrorForItem ? (
               <p className="w-full text-xs text-red-400">
                 {toggleError ?? deleteErrorForItem}
