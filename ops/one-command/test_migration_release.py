@@ -8,6 +8,7 @@ from unittest.mock import Mock, call, patch
 
 from migration_operator import (
     Application,
+    create_private_migrator_log,
     retained_migrators_quiescent,
     run_migration_phase,
 )
@@ -295,6 +296,18 @@ class RetainedMigratorWitnessTests(unittest.TestCase):
             retained_migrators_quiescent(controller, "synthetic", approved)
         )
 
+    def test_current_migrator_is_excluded_but_unknown_oneoffs_block(self):
+        current = "d" * 64
+        controller = Mock()
+        controller.docker.return_value = (current + "\n").encode()
+        self.assertTrue(
+            retained_migrators_quiescent(controller, "synthetic", {}, current=current)
+        )
+        controller.docker.return_value = (current + "\n" + "e" * 64 + "\n").encode()
+        self.assertFalse(
+            retained_migrators_quiescent(controller, "synthetic", {}, current=current)
+        )
+
     def test_empty_and_malformed_inventory_fail_closed(self):
         controller = Mock()
         controller.docker.return_value = b""
@@ -304,3 +317,23 @@ class RetainedMigratorWitnessTests(unittest.TestCase):
         )
         controller.docker.side_effect = RuntimeError("daemon unavailable")
         self.assertFalse(retained_migrators_quiescent(controller, "synthetic", {}))
+
+
+class EvidenceFileTests(unittest.TestCase):
+    def test_requires_owned_private_directory_and_never_overwrites(self):
+        import os
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "migration.log"
+            fd = create_private_migrator_log(path)
+            os.close(fd)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(FileExistsError):
+                create_private_migrator_log(path)
+            path.unlink()
+            path.symlink_to(Path(directory) / "outside")
+            with self.assertRaises(FileExistsError):
+                create_private_migrator_log(path)
+            os.chmod(directory, 0o755)
+            with self.assertRaisesRegex(ValueError, "private"):
+                create_private_migrator_log(Path(directory) / "other.log")

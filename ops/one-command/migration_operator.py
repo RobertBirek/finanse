@@ -8,6 +8,7 @@ outcome is consumed before publishing production metadata.
 import json
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -24,6 +25,31 @@ class Controller(Protocol):
     def images(self, manifest) -> None: ...
     def switch(self, config, override, images) -> None: ...
     def wait_smoke(self, config, images, stable) -> None: ...
+
+
+def create_private_migrator_log(path: Path) -> int:
+    """Create evidence once in an owned private directory, without following a final symlink."""
+    if not path.is_absolute() or path.name in ("", ".", ".."):
+        raise ValueError("An absolute private evidence path is required")
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077
+        ):
+            raise ValueError(
+                "Evidence directory must be private and owned by the operator"
+            )
+        return os.open(
+            path.name,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+    finally:
+        os.close(directory)
 
 
 def retained_migrators_quiescent(
@@ -162,7 +188,7 @@ def run_migration_phase(
 
     def migrate(target: str) -> None:
         nonlocal migrator_id, submitted
-        fd = os.open(migrator_log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        fd = create_private_migrator_log(migrator_log)
         with os.fdopen(fd, "wb") as log:
             submitted = True
             output = controller.compose(
