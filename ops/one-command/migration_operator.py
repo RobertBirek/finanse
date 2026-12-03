@@ -5,6 +5,7 @@ backup, and holds the deploy and backup locks for this phase. The returned
 outcome is consumed before publishing production metadata.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -26,6 +27,90 @@ class Controller(Protocol):
     def images(self, manifest) -> None: ...
     def switch(self, config, override, images) -> None: ...
     def wait_smoke(self, config, images, stable) -> None: ...
+
+
+class BackupOutcomeUnknown(RuntimeError):
+    """The backup timed out; descendants may still run and need investigation."""
+
+
+def run_verified_backup(
+    executable: Path,
+    revision: str,
+    schema: str,
+    evidence: Path,
+    *,
+    lock_fd: int,
+    lock_path: Path,
+    timeout: int = 720,
+) -> dict:
+    """Run an already trusted, approved backup while retaining its operation lock.
+
+    The caller owns both release locks, approves the inputs and fences writers.
+    This validates the helper's result; it is not an approval or a standalone
+    migration runner. The caller must keep lock_fd open through the migration.
+    A timeout is uncertain: descendants may still be running, so the caller
+    must retain the lock and fence until their termination is established.
+    """
+    if (
+        not executable.is_absolute()
+        or not evidence.is_absolute()
+        or not lock_path.is_absolute()
+        or not re.fullmatch(r"[a-f0-9]{40}", revision)
+        or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", schema)
+        or type(lock_fd) is not int
+        or not 3 <= lock_fd <= 999
+        or timeout <= 0
+    ):
+        raise ValueError("Invalid backup inputs")
+    info = evidence.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_mode & 0o077
+    ):
+        raise ValueError("Backup evidence directory must be private and owned")
+    opened, expected = os.fstat(lock_fd), lock_path.lstat()
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or not stat.S_ISREG(expected.st_mode)
+        or (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino)
+    ):
+        raise ValueError("Backup lock descriptor does not match the approved file")
+    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        result = subprocess.run(
+            [str(executable), revision, schema, str(evidence), str(lock_fd)],
+            pass_fds=(lock_fd,),
+            env={"PATH": "/usr/bin:/bin", "HOME": "/root", "GH_PROMPT_DISABLED": "1"},
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise BackupOutcomeUnknown(
+            "Backup timed out; retain lock and investigate"
+        ) from None
+    if result.returncode != 0:
+        raise BackupOutcomeUnknown("Backup failed; retain lock and investigate")
+    if len(result.stdout) > 16384:
+        raise RuntimeError("Invalid backup evidence")
+    try:
+        backup = json.loads(result.stdout)
+    except (ValueError, UnicodeError) as error:
+        raise RuntimeError("Invalid backup evidence") from error
+    if (
+        not isinstance(backup, dict)
+        or set(backup)
+        != {"snapshot", "restored_snapshot", "schema", "ledger_ok", "retention_ok"}
+        or not isinstance(backup["snapshot"], str)
+        or not re.fullmatch(r"[a-f0-9]{64}", backup["snapshot"])
+        or backup["snapshot"] != backup["restored_snapshot"]
+        or backup["schema"] != schema
+        or backup["ledger_ok"] is not True
+        or backup["retention_ok"] is not True
+    ):
+        raise RuntimeError("Backup or isolated restore evidence is invalid")
+    return backup
 
 
 def create_private_migrator_log(path: Path) -> int:

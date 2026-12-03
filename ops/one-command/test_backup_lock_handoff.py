@@ -1,11 +1,14 @@
 """Exercise the backup lock preamble in separate processes, without backup access."""
 
 import fcntl
+import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from migration_operator import BackupOutcomeUnknown, run_verified_backup
 
 
 class BackupLockHandoffTests(unittest.TestCase):
@@ -86,4 +89,72 @@ class BackupLockHandoffTests(unittest.TestCase):
         self.addCleanup(os.close, contender)
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertNotEqual(self.run_script(str(contender), pass_fds=(contender,)), 0)
+        self.assertFalse(self.lock_is_available_to_another_process())
+
+    def test_operator_passes_lock_and_validates_restored_snapshot(self):
+        fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        response = {
+            "snapshot": "a" * 64,
+            "restored_snapshot": "a" * 64,
+            "schema": "schema",
+            "ledger_ok": True,
+            "retention_ok": True,
+        }
+        helper = self.root / "fake-backup"
+        helper.write_text(
+            "#!/usr/bin/python3\nimport fcntl,sys\n"
+            "fcntl.flock(int(sys.argv[4]), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            f"print({json.dumps(json.dumps(response))})\n"
+        )
+        helper.chmod(0o700)
+        result = run_verified_backup(
+            helper, "a" * 40, "schema", self.root, lock_fd=fd, lock_path=self.lock
+        )
+        self.assertEqual(result, response)
+        self.assertFalse(self.lock_is_available_to_another_process())
+
+        response["restored_snapshot"] = "b" * 64
+        helper.write_text(
+            f"#!/usr/bin/python3\nprint({json.dumps(json.dumps(response))})\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, "evidence is invalid"):
+            run_verified_backup(
+                helper, "a" * 40, "schema", self.root, lock_fd=fd, lock_path=self.lock
+            )
+        self.assertFalse(self.lock_is_available_to_another_process())
+
+    def test_operator_rejects_descriptor_for_different_file(self):
+        other = self.root / "other.lock"
+        other.touch()
+        fd = os.open(other, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            run_verified_backup(
+                self.root / "must-not-run",
+                "a" * 40,
+                "schema",
+                self.root,
+                lock_fd=fd,
+                lock_path=self.lock,
+            )
+
+    def test_timeout_reports_uncertainty_and_parent_retains_lock(self):
+        fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        helper = self.root / "slow-backup"
+        helper.write_text("#!/usr/bin/python3\nimport time\ntime.sleep(10)\n")
+        helper.chmod(0o700)
+        with self.assertRaises(BackupOutcomeUnknown):
+            run_verified_backup(
+                helper,
+                "a" * 40,
+                "schema",
+                self.root,
+                lock_fd=fd,
+                lock_path=self.lock,
+                timeout=1,
+            )
         self.assertFalse(self.lock_is_available_to_another_process())
