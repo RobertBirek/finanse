@@ -13,6 +13,7 @@ async def test_comparison_wraps_year_and_does_not_invent_percentage(monkeypatch)
         income_total_pln=100, expense_total_pln=0, net_total_pln=100,
     ))
     monkeypatch.setattr(reports, "get_financial_summary", summary)
+    monkeypatch.setattr(reports, "get_category_summary", AsyncMock(return_value=SimpleNamespace(categories=[])))
     owner = uuid4()
     result = await reports.monthly_comparison(None, owner, 1, 2027)
     assert [(row.year, row.month) for row in result.trend] == [

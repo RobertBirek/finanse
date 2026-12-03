@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import api from "../../lib/api";
 import { formatPLN } from "../../lib/format";
 import { QueryFeedback } from "../QueryFeedback";
-import { financePeriodSearch } from "./useFinancePeriod";
+import {
+  categoryTransactionsHref,
+  financePeriodSearch,
+} from "./useFinancePeriod";
 
 interface Totals {
   month: number;
@@ -18,6 +21,13 @@ interface Comparison {
   expense_delta_pln: number;
   expense_delta_percent: number | null;
   trend: Totals[];
+  categories: {
+    category_id: string;
+    name: string;
+    current_pln: number;
+    previous_pln: number;
+    delta_pln: number;
+  }[];
 }
 
 export function MonthlyComparison({
@@ -61,6 +71,28 @@ export function MonthlyComparison({
                 </>
               )}
             </p>
+            {query.data.categories.length > 0 && (
+              <ul aria-label="Zmiany wydatków według kategorii">
+                {query.data.categories.map((category) => (
+                  <li key={category.category_id}>
+                    <Link
+                      className="underline"
+                      to={categoryTransactionsHref(
+                        { month, year },
+                        category.category_id,
+                      )}
+                    >
+                      {category.name}
+                    </Link>
+                    {" · "}
+                    {formatPLN(category.previous_pln)} →{" "}
+                    {formatPLN(category.current_pln)} PLN
+                    {" · zmiana "}
+                    {formatPLN(category.delta_pln)} PLN
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">Ostatnie sześć miesięcy</caption>

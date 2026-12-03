@@ -22,6 +22,7 @@ it("requests the selected month and links each trend point to its own report", a
       expense_delta_pln: 1000,
       expense_delta_percent: null,
       trend: [row],
+      categories: [],
     },
   });
   render(
