@@ -251,42 +251,36 @@ class RetainedMigratorWitnessTests(unittest.TestCase):
             "2026-12-03T20:00:00Z",
         )
         approved = {identifier: (image, finished)}
-        row = {
-            "Id": identifier,
-            "Image": image,
-            "State": {
-                "Status": "exited",
-                "Running": False,
-                "Restarting": False,
-                "ExitCode": 0,
-                "FinishedAt": finished,
-            },
-            "HostConfig": {"RestartPolicy": {"Name": "no"}},
-            "Config": {
-                "Labels": {
-                    "com.docker.compose.project": "synthetic",
-                    "com.docker.compose.service": "backend",
-                    "com.docker.compose.oneoff": "True",
-                }
-            },
-        }
+        row = [
+            identifier,
+            image,
+            "exited",
+            False,
+            False,
+            0,
+            finished,
+            "no",
+            "synthetic",
+            "backend",
+            "True",
+        ]
         controller = Mock()
         controller.docker.side_effect = [
             (identifier + "\n").encode(),
-            json.dumps([row]).encode(),
+            json.dumps(row).encode(),
         ]
         self.assertTrue(retained_migrators_quiescent(controller, "synthetic", approved))
-        for mutate in (
-            lambda x: x["State"].update(Running=True),
-            lambda x: x["HostConfig"]["RestartPolicy"].update(Name="always"),
-            lambda x: x.update(Image="sha256:" + "c" * 64),
-            lambda x: x["State"].update(FinishedAt="different"),
+        for index, value in (
+            (3, True),
+            (7, "always"),
+            (1, "sha256:" + "c" * 64),
+            (6, "different"),
         ):
-            changed = json.loads(json.dumps(row))
-            mutate(changed)
+            changed = list(row)
+            changed[index] = value
             controller.docker.side_effect = [
                 (identifier + "\n").encode(),
-                json.dumps([changed]).encode(),
+                json.dumps(changed).encode(),
             ]
             self.assertFalse(
                 retained_migrators_quiescent(controller, "synthetic", approved)

@@ -107,33 +107,32 @@ def retained_migrators_quiescent(
             return False
         if not approved:
             return True
-        inspected = json.loads(controller.docker("inspect", *approved))
-        if not isinstance(inspected, list) or len(inspected) != len(approved):
-            return False
-        seen: set[str] = set()
-        for item in inspected:
-            identifier = item["Id"]
-            if identifier in seen or identifier not in approved:
-                return False
-            seen.add(identifier)
-            image, finished = approved[identifier]
-            labels = item["Config"]["Labels"]
-            state = item["State"]
+        witness_format = (
+            "[{{json .Id}},{{json .Image}},{{json .State.Status}},{{json .State.Running}},"
+            "{{json .State.Restarting}},{{json .State.ExitCode}},{{json .State.FinishedAt}},"
+            "{{json .HostConfig.RestartPolicy.Name}},"
+            '{{json (index .Config.Labels "com.docker.compose.project")}},'
+            '{{json (index .Config.Labels "com.docker.compose.service")}},'
+            '{{json (index .Config.Labels "com.docker.compose.oneoff")}}]'
+        )
+        for identifier, (image, finished) in approved.items():
+            value = json.loads(
+                controller.docker("inspect", "--format", witness_format, identifier)
+            )
             if (
-                item["Image"] != image
-                or state["Status"] != "exited"
-                or state["Running"] is not False
-                or state["Restarting"] is not False
-                or type(state["ExitCode"]) is not int
-                or state["ExitCode"] != 0
-                or state["FinishedAt"] != finished
-                or item["HostConfig"]["RestartPolicy"]["Name"] != "no"
-                or labels.get("com.docker.compose.project") != project
-                or labels.get("com.docker.compose.service") != "backend"
-                or labels.get("com.docker.compose.oneoff", "").lower() != "true"
+                not isinstance(value, list)
+                or len(value) != 11
+                or value[:3] != [identifier, image, "exited"]
+                or value[3] is not False
+                or value[4] is not False
+                or type(value[5]) is not int
+                or value[5] != 0
+                or value[6:10] != [finished, "no", project, "backend"]
+                or not isinstance(value[10], str)
+                or value[10].lower() != "true"
             ):
                 return False
-        return seen == set(approved)
+        return True
     except (
         OSError,
         subprocess.SubprocessError,
