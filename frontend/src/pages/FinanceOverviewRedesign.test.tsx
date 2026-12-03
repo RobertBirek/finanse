@@ -14,6 +14,7 @@ const hooks = vi.hoisted(() => ({
 vi.mock("../api/finance", async (original) => ({
   ...(await original<object>()),
   ...hooks,
+  useReconciliationHistory: () => ({ data: [] }),
 }));
 
 beforeEach(() => {

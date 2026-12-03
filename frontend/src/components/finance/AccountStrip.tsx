@@ -1,11 +1,17 @@
 import { Link, useSearchParams } from "react-router-dom";
-import { useAccounts, type Account } from "../../api/finance";
+import {
+  useAccounts,
+  useReconciliationHistory,
+  type Account,
+} from "../../api/finance";
 import { colorInk, entityColor } from "../../lib/financeColors";
 import { formatPLN } from "../../lib/format";
 import { QueryFeedback } from "../QueryFeedback";
 
 function AccountContent({ account }: { account: Account }) {
   const color = entityColor(account.id, account.color);
+  const history = useReconciliationHistory(account.id);
+  const lastMatch = history.data?.find((item) => item.difference_minor === "0");
   const balance =
     account.balance_source !== undefined
       ? `${formatPLN(account.balance_source)} ${account.currency}`
@@ -26,6 +32,12 @@ function AccountContent({ account }: { account: Account }) {
             : account.name}
         </small>
         <strong>{balance}</strong>
+        {lastMatch && (
+          <small>
+            Uzgodniono {lastMatch.day}
+            {lastMatch.stale ? " · wymaga ponownego sprawdzenia" : ""}
+          </small>
+        )}
         {account.currency !== "PLN" && account.balance_source !== undefined && (
           <small>Wartość księgowa: {formatPLN(account.balance_pln)} PLN</small>
         )}

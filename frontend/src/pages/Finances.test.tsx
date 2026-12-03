@@ -35,6 +35,7 @@ vi.mock("../api/finance", () => ({
     informational: accounts.filter((account) => !account.is_budget_account),
   }),
   useAccounts,
+  useReconciliationHistory: () => ({ data: [] }),
   useCashflowForecast,
   useFinancialSummary,
   useTransactions,

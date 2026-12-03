@@ -582,6 +582,54 @@ export function useBalanceReconciliation() {
   });
 }
 
+export interface SavedBalanceReconciliation {
+  id: string;
+  day: string;
+  currency: string;
+  ledger_minor: string;
+  statement_minor: string;
+  difference_minor: string;
+  created_at: string;
+  stale: boolean;
+}
+
+export function useReconciliationHistory(account: string) {
+  return useQuery({
+    queryKey: ["finance", "reconciliation-history", account],
+    enabled: Boolean(account),
+    queryFn: async () =>
+      (
+        await api.get<SavedBalanceReconciliation[]>(
+          `/finance/accounts/${account}/balance-reconciliation/history`,
+        )
+      ).data,
+  });
+}
+
+export function useSaveReconciliation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      account,
+      ...data
+    }: {
+      account: string;
+      day: string;
+      statement_minor: string;
+    }) =>
+      (
+        await api.post<SavedBalanceReconciliation>(
+          `/finance/accounts/${account}/balance-reconciliation/history`,
+          data,
+        )
+      ).data,
+    onSuccess: (_record, variables) =>
+      queryClient.invalidateQueries({
+        queryKey: ["finance", "reconciliation-history", variables.account],
+      }),
+  });
+}
+
 export function useAccounts() {
   return useQuery({
     queryKey: ["finance", "accounts"],
@@ -833,6 +881,9 @@ export function useAccountTransactions(
 }
 
 export function invalidateFinanceLedger(queryClient: QueryClient) {
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "reconciliation-history"],
+  });
   queryClient.invalidateQueries({ queryKey: ["finance", "credit-card"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "credit-cards"] });
   queryClient.invalidateQueries({ queryKey: ["finance", "transactions"] });

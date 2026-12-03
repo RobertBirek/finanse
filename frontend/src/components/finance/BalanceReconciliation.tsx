@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { useAccounts, useBalanceReconciliation } from "../../api/finance";
+import {
+  useAccounts,
+  useBalanceReconciliation,
+  useReconciliationHistory,
+  useSaveReconciliation,
+} from "../../api/finance";
 
 import { parseStatementBalance } from "../../lib/statementBalance";
 
@@ -21,6 +26,8 @@ export function BalanceReconciliation({
   const [day, setDay] = useState("");
   const [balance, setBalance] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const history = useReconciliationHistory(account);
+  const save = useSaveReconciliation();
   const selected = accounts?.find(({ id }) => id === account);
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -32,10 +39,11 @@ export function BalanceReconciliation({
       check.reset();
       return;
     }
+    save.reset();
     check.mutate({ account, day, statement_minor: minor });
   }
 
-  const result = check.data;
+  const result = save.data ?? check.data;
   return (
     <form className="mt-4 space-y-4" onSubmit={submit}>
       <p>
@@ -52,6 +60,7 @@ export function BalanceReconciliation({
             onChange={(event) => {
               setAccount(event.target.value);
               check.reset();
+              save.reset();
             }}
           >
             <option value="">Wybierz konto</option>
@@ -72,6 +81,7 @@ export function BalanceReconciliation({
             onChange={(event) => {
               setDay(event.target.value);
               check.reset();
+              save.reset();
             }}
           />
         </label>
@@ -86,6 +96,7 @@ export function BalanceReconciliation({
               setBalance(event.target.value);
               setInvalid(false);
               check.reset();
+              save.reset();
             }}
           />
         </label>
@@ -106,6 +117,23 @@ export function BalanceReconciliation({
       {check.isError && (
         <p role="alert">Nie udało się porównać sald. Spróbuj ponownie.</p>
       )}
+      {account && history.isError && (
+        <p role="alert">Nie udało się pobrać historii uzgodnień.</p>
+      )}
+      {account && history.data && history.data.length > 0 && (
+        <section>
+          <h3>Historia uzgodnień</h3>
+          <ul>
+            {history.data.map((item) => (
+              <li key={item.id}>
+                {item.day} · różnica{" "}
+                {formatBalance(item.difference_minor, item.currency)}
+                {item.stale ? " · wymaga ponownego sprawdzenia" : ""}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {result && (
         <section role="status" className="space-y-2">
           <p>
@@ -116,6 +144,24 @@ export function BalanceReconciliation({
             Saldo z wyciągu:{" "}
             {formatBalance(result.statement_minor, result.currency)}
           </p>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={save.isPending || save.isSuccess}
+            onClick={() =>
+              save.mutate({
+                account,
+                day: result.day,
+                statement_minor: result.statement_minor,
+              })
+            }
+          >
+            Zapisz wynik
+          </button>
+          {save.isError && <p role="alert">Nie udało się zapisać wyniku.</p>}
+          {save.isSuccess && (
+            <p>Wynik zapisano. Saldo księgowe sprawdzono ponownie.</p>
+          )}
           {result.difference_minor === "0" ? (
             <p>Salda są zgodne.</p>
           ) : (

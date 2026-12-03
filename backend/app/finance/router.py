@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -46,7 +46,12 @@ from app.finance.import_router import router as import_router
 from app.finance.loan_router import router as loan_router
 from app.finance.manual_fx import transaction_fx_quote, valued_transaction
 from app.finance.manual_refunds import create_manual_expense_refund
-from app.finance.models import FinanceCommandReceipt, FinancialTransaction, Posting
+from app.finance.models import (
+    BalanceReconciliationRecord,
+    FinanceCommandReceipt,
+    FinancialTransaction,
+    Posting,
+)
 from app.finance.monthly_comparison import MonthlyComparison, monthly_comparison
 from app.finance.opening_balance_schemas import OpeningBalanceUpdate, OpeningBalanceView
 from app.finance.opening_balances import update_opening_balance
@@ -55,6 +60,7 @@ from app.finance.proposals_router import router as proposals_router
 from app.finance.queries import attach_transaction_history_metadata
 from app.finance.receipt_read_router import router as receipt_read_router
 from app.finance.receipt_router import router as receipt_router
+from app.finance.reconciliation_history import reconciliation_history, save_reconciliation
 from app.finance.rule_origin_reads import attach_assignment_origins
 from app.finance.rule_router import router as rule_router
 from app.finance.schemas import (
@@ -208,6 +214,61 @@ async def reconcile_balance_endpoint(
     if result is None:
         raise HTTPException(status_code=404, detail="Account not found")
     return result
+
+
+class SavedBalanceReconciliation(BaseModel):
+    id: uuid.UUID
+    day: date
+    currency: str
+    ledger_minor: str
+    statement_minor: str
+    difference_minor: str
+    created_at: datetime
+    stale: bool
+
+
+def _saved_reconciliation(record: BalanceReconciliationRecord, stale: bool) -> SavedBalanceReconciliation:
+    return SavedBalanceReconciliation(
+        id=record.id, day=record.day, currency=record.currency,
+        ledger_minor=str(record.ledger_minor), statement_minor=str(record.statement_minor),
+        difference_minor=str(record.statement_minor - record.ledger_minor),
+        created_at=record.created_at, stale=stale,
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/balance-reconciliation/history",
+    response_model=SavedBalanceReconciliation,
+    status_code=status.HTTP_201_CREATED,
+)
+async def save_balance_reconciliation_endpoint(
+    account_id: uuid.UUID,
+    data: BalanceReconciliationInput,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SavedBalanceReconciliation:
+    amount = int(data.statement_minor)
+    if not -(2**63) <= amount < 2**63:
+        raise HTTPException(status_code=422, detail="Saldo poza obsługiwanym zakresem")
+    record = await save_reconciliation(db, current_user.id, account_id, data.day, amount)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return _saved_reconciliation(record, stale=False)
+
+
+@router.get(
+    "/accounts/{account_id}/balance-reconciliation/history",
+    response_model=list[SavedBalanceReconciliation],
+)
+async def balance_reconciliation_history_endpoint(
+    account_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[SavedBalanceReconciliation]:
+    records = await reconciliation_history(db, current_user.id, account_id)
+    if records is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return [_saved_reconciliation(record, stale) for record, stale in records]
 
 
 @router.put("/accounts/{account_id}/opening-balance", response_model=OpeningBalanceView)

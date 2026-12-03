@@ -275,6 +275,25 @@ class ActualImportMapping(Base):
     )
 
 
+
+class BalanceReconciliationRecord(Base):
+    __tablename__ = "balance_reconciliation_records"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "user_id"], ["accounts.id", "accounts.user_id"],
+            ondelete="RESTRICT",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    ledger_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    statement_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class FinancialTransaction(Base):
     __tablename__ = "financial_transactions"
     __table_args__ = (UniqueConstraint("id", "user_id", name="uq_financial_transaction_id_owner"),)
