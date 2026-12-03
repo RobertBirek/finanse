@@ -5,10 +5,23 @@ umask 077
 revision=$1
 schema=$2
 evidence=$3
+[[ "$#" -eq 3 || "$#" -eq 4 ]]
 [[ "$revision" =~ ^[0-9a-f]{40}$ && "$schema" =~ ^[A-Za-z0-9_]+$ && -d "$evidence" ]]
 here=$(dirname "$(realpath "$0")")
-exec 9<>/run/lock/finanse-backup-restore.lock
-flock -x -w 20 9
+operation_lock=/run/lock/finanse-backup-restore.lock
+if [[ "$#" -eq 4 ]]; then
+  # The caller must pass an open descriptor through exec and keep it open.
+  # Verify that it names the actual operation lock and acquire it without
+  # waiting; this also works when the inherited description is already locked.
+  lock_fd=$4
+  [[ "$lock_fd" =~ ^([3-9]|[1-9][0-9]{1,2})$ ]]
+  [[ /proc/$$/fd/$lock_fd -ef "$operation_lock" ]]
+  flock -x -n "$lock_fd"
+else
+  exec 9<>"$operation_lock"
+  flock -x -w 20 9
+fi
+# END OPERATION LOCK ACQUISITION
 export FINANSE_UPLOAD_LOG="$evidence/backup-upload.private.jsonl"
 export FINANSE_RETENTION_LOG="$evidence/retention-dry-run.private.json"
 FINANSE_OPERATION_LOCK_HELD=1 PATH="$here/backup-bin:/usr/bin:/bin" \
