@@ -241,7 +241,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
-                    verify_fence_and_preflight=preflight,
+                    verify_fence_and_backup_binding=preflight,
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
                     fence_application=Mock(),
@@ -281,7 +281,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
-                    verify_fence_and_preflight=Mock(),
+                    verify_fence_and_backup_binding=Mock(),
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
                     fence_application=Mock(),
@@ -324,7 +324,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
-                    verify_fence_and_preflight=preflight,
+                    verify_fence_and_backup_binding=preflight,
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
                     fence_application=Mock(),
@@ -379,7 +379,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                                 verify_initial_preflight=initial,
                                 verify_locked_preflight=locked,
                                 fence_and_drain=fence,
-                                verify_fence_and_preflight=Mock(),
+                                verify_fence_and_backup_binding=Mock(),
                                 inhibit_restore=Mock(),
                                 prepare_restore_runtime=Mock(),
                                 fence_application=Mock(),
@@ -391,3 +391,71 @@ class BackupLockHandoffTests(unittest.TestCase):
                 finally:
                     os.close(backup_fd)
                     os.close(deploy_fd)
+
+    def test_preflight_precedes_fence_and_backup_binding_follows_it(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        events = []
+        evidence = {"snapshot": "a" * 64}
+
+        def verify_locked():
+            self.assertFalse(self.lock_is_available_to_another_process())
+            events.append("locked_preflight")
+
+        def make_backup(*_args, **_kwargs):
+            events.append("backup")
+            return evidence
+
+        def run_phase(*_args, **kwargs):
+            events.append("migration")
+            kwargs["prepare_restore_runtime"]("new")
+
+        with (
+            patch("migration_operator.run_verified_backup", side_effect=make_backup),
+            patch("migration_operator.run_migration_phase", side_effect=run_phase),
+        ):
+            result = run_prepared_migration(
+                release,
+                Mock(),
+                {},
+                {},
+                {},
+                deploy_lock_fd=deploy_fd,
+                deploy_lock_path=deploy,
+                backup_lock_fd=backup_fd,
+                backup_lock_path=self.lock,
+                backup_executable=self.root / "backup",
+                evidence_directory=self.root,
+                retained_migrators={},
+                verify_approval=lambda: events.append("approval"),
+                verify_initial_preflight=lambda: events.append("initial_preflight"),
+                verify_locked_preflight=verify_locked,
+                fence_and_drain=lambda: events.append("fence"),
+                verify_fence_and_backup_binding=lambda backup: events.append(
+                    "fenced_backup" if backup is evidence else "wrong_backup"
+                ),
+                inhibit_restore=Mock(),
+                prepare_restore_runtime=lambda _schema, backup: events.append(
+                    "runtime" if backup is evidence else "wrong_backup"
+                ),
+                fence_application=Mock(),
+            )
+        self.assertIs(result, evidence)
+        self.assertEqual(
+            events,
+            [
+                "approval",
+                "initial_preflight",
+                "locked_preflight",
+                "fence",
+                "backup",
+                "fenced_backup",
+                "migration",
+                "runtime",
+            ],
+        )

@@ -397,7 +397,7 @@ def run_prepared_migration(
     verify_initial_preflight: Callable[[], None],
     verify_locked_preflight: Callable[[], None],
     fence_and_drain: Callable[[], None],
-    verify_fence_and_preflight: Callable[[dict], None],
+    verify_fence_and_backup_binding: Callable[[dict], None],
     inhibit_restore: Callable[[], None],
     prepare_restore_runtime: Callable[[str, dict], None],
     fence_application: Callable[[], None],
@@ -409,6 +409,8 @@ def run_prepared_migration(
     stay owned by the caller on every outcome; an uncertain backup or migrator
     must keep its locks and fence until investigated. Publishing release metadata
     and opening the fence are deliberately outside this uninstalled prototype.
+    The post-backup gate must verify the fence and backup binding; it is not a
+    replay of the V2 preflight against an inventory of services now stopped.
     """
     if not re.fullmatch(r"[a-f0-9]{40}", release.candidate_revision):
         raise ValueError("An exact candidate revision is required")
@@ -430,7 +432,7 @@ def run_prepared_migration(
         lock_fd=backup_lock_fd,
         lock_path=backup_lock_path,
     )
-    verify_fence_and_preflight(backup)
+    verify_fence_and_backup_binding(backup)
     run_migration_phase(
         release,
         controller,

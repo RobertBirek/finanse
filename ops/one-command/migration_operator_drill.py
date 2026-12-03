@@ -208,7 +208,7 @@ def drill(interrupt):
             wait_smoke=smoke,
         )
 
-        def verify_synthetic_preflight(backup):
+        def verify_synthetic_fenced_backup(backup):
             assert backup == evidence
             assert sql("SELECT version_num FROM alembic_version") == "old_head"
             assert not docker(
@@ -252,7 +252,7 @@ def drill(interrupt):
                     verify_initial_preflight=lambda: None,
                     verify_locked_preflight=lambda: None,
                     fence_and_drain=lambda: None,
-                    verify_fence_and_preflight=verify_synthetic_preflight,
+                    verify_fence_and_backup_binding=verify_synthetic_fenced_backup,
                     inhibit_restore=inhibitor.ensure,
                     prepare_restore_runtime=runtime,
                     fence_application=lambda: compose(
