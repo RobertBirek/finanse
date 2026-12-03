@@ -8,7 +8,7 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 POINTER = "restore-runtime-current"
 INHIBITION = "restore-runtime-inhibited"
@@ -116,6 +116,76 @@ def inhibit_restore(root: Path, *, owner_uid: int = 0) -> None:
         finally:
             os.close(marker)
         os.fsync(fd)
+
+
+class OwnedRestoreInhibition:
+    """Reassert only the marker created by this lock-owning release attempt.
+
+    A marker left by an earlier attempt is an unresolved recovery condition,
+    not permission to proceed. The caller must hold the operation lock and
+    must not reuse this object across release attempts.
+    """
+
+    def __init__(self, root: Path, *, owner_uid: int = 0) -> None:
+        self.root = root
+        self.owner_uid = owner_uid
+        self._marker_fd: int | None = None
+
+    def close(self) -> None:
+        """Release the identity handle; leave the fail-closed marker in place."""
+        if self._marker_fd is not None:
+            os.close(self._marker_fd)
+            self._marker_fd = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def ensure(self) -> None:
+        with _root_directory(self.root, self.owner_uid) as root_fd:
+            created = False
+            try:
+                marker = os.open(
+                    INHIBITION,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    0o600,
+                    dir_fd=root_fd,
+                )
+                created = True
+            except FileExistsError:
+                if self._marker_fd is None:
+                    raise PointerError("previous_inhibition_exists") from None
+                try:
+                    marker = os.open(
+                        INHIBITION,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                        dir_fd=root_fd,
+                    )
+                except OSError:
+                    raise PointerError("inhibition_invalid") from None
+            try:
+                info = os.fstat(marker)
+                if not stat.S_ISREG(info.st_mode):
+                    raise PointerError("inhibition_invalid")
+                _secure(info, self.owner_uid)
+                if not created:
+                    assert self._marker_fd is not None
+                    original = os.fstat(self._marker_fd)
+                    if (info.st_dev, info.st_ino) != (original.st_dev, original.st_ino):
+                        raise PointerError("inhibition_changed")
+                os.fsync(marker)
+                if created:
+                    previous = self._marker_fd
+                    self._marker_fd = marker
+                    marker = -1
+                    if previous is not None:
+                        os.close(previous)
+            finally:
+                if marker >= 0:
+                    os.close(marker)
+            os.fsync(root_fd)
 
 
 def clear_restore_inhibition(

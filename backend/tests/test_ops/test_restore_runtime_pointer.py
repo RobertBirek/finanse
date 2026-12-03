@@ -1,3 +1,4 @@
+import importlib
 import os
 import subprocess
 import sys
@@ -152,6 +153,107 @@ def test_interrupted_migration_blocks_scheduled_restore_until_explicit_clear(
         ptr.inspect_pointer(tmp_path, owner_uid=uid)
     ptr.clear_restore_inhibition(tmp_path, expected_current=target, owner_uid=uid)
     assert ptr.inspect_pointer(tmp_path, owner_uid=uid) == target
+
+
+def test_owned_inhibition_is_idempotent_only_for_current_attempt(tmp_path: Path) -> None:
+    ptr = module("restore_runtime_pointer")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+    marker = tmp_path / "restore-runtime-inhibited"
+    owned.ensure()
+    first = marker.stat().st_ino
+    owned.ensure()
+    assert marker.stat().st_ino == first
+    with pytest.raises(ptr.PointerError, match="previous_inhibition_exists"):
+        ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid()).ensure()
+    assert marker.stat().st_ino == first
+    owned.close()
+    assert marker.exists()
+
+
+def test_owned_inhibition_recreates_after_clear_and_rejects_replacement(tmp_path: Path) -> None:
+    ptr = module("restore_runtime_pointer")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+    marker = tmp_path / "restore-runtime-inhibited"
+    owned.ensure()
+    marker.unlink()
+    owned.ensure()
+    replacement = tmp_path / "replacement"
+    replacement.write_text("")
+    replacement.chmod(0o600)
+    replacement.replace(marker)
+    with pytest.raises(ptr.PointerError, match="inhibition_changed"):
+        owned.ensure()
+    assert marker.exists()
+    owned.close()
+
+
+def test_owned_inhibition_keeps_unlinked_inode_until_closed(tmp_path: Path) -> None:
+    ptr = module("restore_runtime_pointer")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+    marker = tmp_path / "restore-runtime-inhibited"
+    owned.ensure()
+    original = marker.stat().st_ino
+    marker.unlink()
+    marker.write_text("")
+    marker.chmod(0o600)
+    assert marker.stat().st_ino != original
+    with pytest.raises(ptr.PointerError, match="inhibition_changed"):
+        owned.ensure()
+    owned.close()
+
+
+def test_owned_inhibition_rejects_substituted_symlink(tmp_path: Path) -> None:
+    ptr = module("restore_runtime_pointer")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+    marker = tmp_path / "restore-runtime-inhibited"
+    owned.ensure()
+    marker.unlink()
+    target = tmp_path / "other"
+    target.write_text("unchanged")
+    marker.symlink_to(target)
+    with pytest.raises(ptr.PointerError, match="inhibition_invalid"):
+        owned.ensure()
+    assert target.read_text() == "unchanged"
+    owned.close()
+
+
+def test_owned_inhibition_rejects_marker_that_becomes_writable(tmp_path: Path) -> None:
+    ptr = module("restore_runtime_pointer")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+    owned.ensure()
+    marker = tmp_path / "restore-runtime-inhibited"
+    marker.chmod(0o666)
+    with pytest.raises(ptr.PointerError, match="writable_path"):
+        owned.ensure()
+    owned.close()
+
+
+def test_failed_migration_can_reassert_owned_inhibition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ptr = module("restore_runtime_pointer")
+    root = Path(__file__).resolve().parents[3]
+    monkeypatch.syspath_prepend(str(root / "ops/one-command"))
+    migration = importlib.import_module("migration_release")
+    owned = ptr.OwnedRestoreInhibition(tmp_path, owner_uid=os.getuid())
+
+    def fail_migration(_target: str) -> None:
+        raise RuntimeError("synthetic migration failure")
+
+    ops = migration.MigrationOperations(
+        read_schema=lambda: ("old",),
+        migrator_quiescent=lambda: True,
+        inhibit_restore=owned.ensure,
+        migrate=fail_migration,
+        prepare_restore_runtime=lambda _schema: None,
+        start_and_verify=lambda _revision, _schema: None,
+        fence_application=lambda: None,
+    )
+    release = migration.MigrationRelease("old", "new", "old-app", "new-app", "compat")
+    with pytest.raises(migration.ApplicationRecovered):
+        migration.execute_migration(release, ops)
+    assert (tmp_path / "restore-runtime-inhibited").is_file()
+    owned.close()
 
 
 def test_deploy_checks_restore_before_build() -> None:
