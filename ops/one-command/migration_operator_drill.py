@@ -105,7 +105,8 @@ def drill(interrupt):
         def compose(_, override, *args, timeout=45):
             prefix = ["compose", "-p", project, "-f", str(base)]
             if override is not None:
-                prefix.extend(("-f", str(override)))
+                for item in override if isinstance(override, tuple) else (override,):
+                    prefix.extend(("-f", str(item)))
             return docker(*prefix, *args, timeout=timeout)
 
         def controlled_docker(*args, **kwargs):

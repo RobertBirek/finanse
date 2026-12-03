@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -182,6 +183,9 @@ def run_migration_phase(
         controller.images(app.images)
 
     candidate = applications[release.candidate_revision]
+    candidate_image = candidate.images["backend"].get("id", "")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", candidate_image):
+        raise ValueError("The migrator requires a full immutable backend image ID")
     submitted = False
     migrator_id: str | None = None
 
@@ -190,20 +194,29 @@ def run_migration_phase(
         fd = create_private_migrator_log(migrator_log)
         with os.fdopen(fd, "wb") as log:
             submitted = True
-            output = controller.compose(
-                config,
-                candidate.override,
-                "run",
-                "--detach",
-                "--no-deps",
-                "--pull",
-                "never",
-                "-T",
-                "backend",
-                "alembic",
-                "upgrade",
-                target,
-            )
+            # Compose otherwise resolves a mutable tag after the earlier image
+            # check, leaving a window in which a different migrator could run.
+            with tempfile.TemporaryDirectory(
+                prefix="finanse-migrator-pin-"
+            ) as directory:
+                pin = Path(directory) / "image.json"
+                pin.write_text(
+                    json.dumps({"services": {"backend": {"image": candidate_image}}})
+                )
+                output = controller.compose(
+                    config,
+                    (candidate.override, pin),
+                    "run",
+                    "--detach",
+                    "--no-deps",
+                    "--pull",
+                    "never",
+                    "-T",
+                    "backend",
+                    "alembic",
+                    "upgrade",
+                    target,
+                )
             reported = output.decode("ascii").strip()
             if not re.fullmatch(r"[a-f0-9]{64}", reported):
                 raise RuntimeError("Compose did not return the full migrator ID")

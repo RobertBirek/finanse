@@ -21,6 +21,7 @@ from migration_release import (
 )
 
 SERVICES = ("backend", "worker", "frontend")
+IMAGE_ID = "sha256:" + "a" * 64
 
 
 class MigrationReleaseTests(unittest.TestCase):
@@ -133,7 +134,7 @@ class MigrationOperatorTests(unittest.TestCase):
         self.apps = {
             rev: Application(
                 Path(f"/approved/{rev}.yaml"),
-                {service: {"id": rev} for service in SERVICES},
+                {service: {"id": IMAGE_ID} for service in SERVICES},
             )
             for rev in ("old", "new", "compat")
         }
@@ -167,8 +168,18 @@ class MigrationOperatorTests(unittest.TestCase):
 
     def test_interrupted_wait_keeps_writers_fenced_while_same_container_runs(self):
         self.controller.schema.return_value = "old-head"
+
+        def verify_pin(_config, overrides, *args, **kwargs):
+            self.assertEqual(overrides[0], self.apps["new"].override)
+            self.assertEqual(
+                json.loads(overrides[1].read_text())["services"]["backend"]["image"],
+                IMAGE_ID,
+            )
+            return b"c" * 64 + b"\n"
+
+        self.controller.compose.side_effect = verify_pin
         self.controller.docker.side_effect = [
-            b"new\n",
+            (IMAGE_ID + "\n").encode(),
             InterruptedError,
             b"running no\n",
         ]
@@ -185,10 +196,16 @@ class MigrationOperatorTests(unittest.TestCase):
             "c" * 64,
         )
 
+    def test_invalid_migrator_image_id_is_rejected_before_submission(self):
+        self.apps["new"].images["backend"]["id"] = "mutable:tag"
+        with self.assertRaisesRegex(ValueError, "immutable backend image ID"):
+            self.phase()
+        self.controller.compose.assert_not_called()
+
     def test_application_failure_switches_pinned_compatibility_override(self):
         self.controller.schema.side_effect = ["old-head"] + ["new-head"] * 4
         self.controller.docker.side_effect = [
-            b"new\n",
+            (IMAGE_ID + "\n").encode(),
             b"0\n",
             b"Alembic log",
             b"exited no\n",
@@ -211,7 +228,7 @@ class MigrationOperatorTests(unittest.TestCase):
     def test_migrator_with_restart_policy_is_not_quiescent(self):
         self.controller.schema.return_value = "old-head"
         self.controller.docker.side_effect = [
-            b"new\n",
+            (IMAGE_ID + "\n").encode(),
             b"0\n",
             b"Alembic log",
             b"exited always\n",
