@@ -5,8 +5,10 @@ backup, and holds the deploy and backup locks for this phase. The returned
 outcome is consumed before publishing production metadata.
 """
 
+import json
 import os
 import re
+import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,101 @@ class Controller(Protocol):
     def wait_smoke(self, config, images, stable) -> None: ...
 
 
+def retained_migrators_quiescent(
+    controller: Controller,
+    project: str,
+    approved: Mapping[str, tuple[str, str]],
+    *,
+    current: str | None = None,
+) -> bool:
+    """Check every backend one-off against approved exited-container witnesses.
+
+    This is a read-only observation, not a lock or an approval. A current
+    migration is excluded here and must be checked separately by the caller.
+    """
+    if (
+        not isinstance(project, str)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project)
+        or not isinstance(approved, Mapping)
+        or len(approved) > 3
+    ):
+        return False
+    if current is not None and (
+        not isinstance(current, str) or not re.fullmatch(r"[a-f0-9]{64}", current)
+    ):
+        return False
+    if current in approved:
+        return False
+    if any(
+        not isinstance(key, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", key)
+        or not isinstance(value, tuple)
+        or len(value) != 2
+        or not isinstance(value[0], str)
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}", value[0])
+        or not isinstance(value[1], str)
+        or not value[1]
+        for key, value in approved.items()
+    ):
+        return False
+    try:
+        output = controller.docker(
+            "ps",
+            "-aq",
+            "--no-trunc",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--filter",
+            "label=com.docker.compose.service=backend",
+            "--filter",
+            "label=com.docker.compose.oneoff=True",
+        )
+        identifiers = output.decode("ascii").splitlines()
+        expected = set(approved) | ({current} if current else set())
+        if len(identifiers) != len(expected) or set(identifiers) != expected:
+            return False
+        if not approved:
+            return True
+        inspected = json.loads(controller.docker("inspect", *approved))
+        if not isinstance(inspected, list) or len(inspected) != len(approved):
+            return False
+        seen: set[str] = set()
+        for item in inspected:
+            identifier = item["Id"]
+            if identifier in seen or identifier not in approved:
+                return False
+            seen.add(identifier)
+            image, finished = approved[identifier]
+            labels = item["Config"]["Labels"]
+            state = item["State"]
+            if (
+                item["Image"] != image
+                or state["Status"] != "exited"
+                or state["Running"] is not False
+                or state["Restarting"] is not False
+                or type(state["ExitCode"]) is not int
+                or state["ExitCode"] != 0
+                or state["FinishedAt"] != finished
+                or item["HostConfig"]["RestartPolicy"]["Name"] != "no"
+                or labels.get("com.docker.compose.project") != project
+                or labels.get("com.docker.compose.service") != "backend"
+                or labels.get("com.docker.compose.oneoff", "").lower() != "true"
+            ):
+                return False
+        return seen == set(approved)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        RuntimeError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        UnicodeError,
+    ):
+        return False
+
+
 @dataclass(frozen=True)
 class Application:
     override: Path
@@ -38,14 +135,18 @@ def run_migration_phase(
     stable: dict,
     *,
     migrator_log: Path,
-    no_prior_migrator: Callable[[], bool],
+    retained_migrators: Mapping[str, tuple[str, str]],
     inhibit_restore: Callable[[], None],
     prepare_restore_runtime: Callable[[str], None],
     fence_application: Callable[[], None],
     timeout: int = 300,
 ) -> None:
     """Apply the approved revision and start its application or raise a recovery outcome."""
-    required = {release.previous_revision, release.candidate_revision, release.compatibility_revision}
+    required = {
+        release.previous_revision,
+        release.candidate_revision,
+        release.compatibility_revision,
+    }
     if set(applications) != required:
         raise ValueError("Expected precisely the three approved application manifests")
     if timeout <= 0:
@@ -65,8 +166,18 @@ def run_migration_phase(
         with os.fdopen(fd, "wb") as log:
             submitted = True
             output = controller.compose(
-                config, candidate.override, "run", "--detach", "--no-deps", "--pull", "never", "-T",
-                "backend", "alembic", "upgrade", target,
+                config,
+                candidate.override,
+                "run",
+                "--detach",
+                "--no-deps",
+                "--pull",
+                "never",
+                "-T",
+                "backend",
+                "alembic",
+                "upgrade",
+                target,
             )
             reported = output.decode("ascii").strip()
             if not re.fullmatch(r"[a-f0-9]{64}", reported):
@@ -84,12 +195,22 @@ def run_migration_phase(
                 raise RuntimeError("Alembic migration failed")
 
     def quiescent() -> bool:
-        if not submitted:
-            return no_prior_migrator()
-        if migrator_id is None:
+        if submitted and migrator_id is None:
             return False
+        if not retained_migrators_quiescent(
+            controller,
+            config.get("project", ""),
+            retained_migrators,
+            current=migrator_id,
+        ):
+            return False
+        if not submitted:
+            return True
         status = controller.docker(
-            "inspect", "--format", "{{.State.Status}} {{.HostConfig.RestartPolicy.Name}}", migrator_id
+            "inspect",
+            "--format",
+            "{{.State.Status}} {{.HostConfig.RestartPolicy.Name}}",
+            migrator_id,
         )
         return status.strip() == b"exited no"
 

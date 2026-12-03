@@ -169,22 +169,11 @@ def drill(interrupt):
                 run_migration_phase(
                     MigrationRelease("old-head", "new-head", "old", "new", "compat"),
                     controller,
-                    {},
+                    {"project": project},
                     apps,
                     {},
                     migrator_log=root / "migration.log",
-                    no_prior_migrator=lambda: (
-                        not docker(
-                            "ps",
-                            "-aq",
-                            "--filter",
-                            f"label=com.docker.compose.project={project}",
-                            "--filter",
-                            "label=com.docker.compose.oneoff=True",
-                            "--filter",
-                            "label=com.docker.compose.service=backend",
-                        ).strip()
-                    ),
+                    retained_migrators={},
                     inhibit_restore=lambda: marker.touch(),
                     prepare_restore_runtime=runtime,
                     fence_application=lambda: compose(

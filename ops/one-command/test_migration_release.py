@@ -1,11 +1,16 @@
 """Synthetic tests for the recovered migration and rollback sequencing."""
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
-from migration_operator import Application, run_migration_phase
+from migration_operator import (
+    Application,
+    retained_migrators_quiescent,
+    run_migration_phase,
+)
 from migration_release import (
     ApplicationRecovered,
     MigrationOperations,
@@ -134,7 +139,12 @@ class MigrationOperatorTests(unittest.TestCase):
         self.callbacks = Mock()
 
     def phase(self, *, no_prior=True):
-        with TemporaryDirectory() as directory:
+        with (
+            TemporaryDirectory() as directory,
+            patch(
+                "migration_operator.retained_migrators_quiescent", return_value=no_prior
+            ),
+        ):
             run_migration_phase(
                 self.release,
                 self.controller,
@@ -142,7 +152,7 @@ class MigrationOperatorTests(unittest.TestCase):
                 self.apps,
                 {},
                 migrator_log=Path(directory) / "migration.log",
-                no_prior_migrator=lambda: no_prior,
+                retained_migrators={},
                 inhibit_restore=self.callbacks.inhibit,
                 prepare_restore_runtime=self.callbacks.prepare_runtime,
                 fence_application=self.callbacks.fence,
@@ -230,3 +240,67 @@ class MigrationOperatorTests(unittest.TestCase):
             "inspect", "--format", "{{.Image}}", "c" * 64
         )
         self.controller.switch.assert_not_called()
+
+
+class RetainedMigratorWitnessTests(unittest.TestCase):
+    def test_inventory_and_container_identity_are_bound(self):
+        identifier, image, finished = (
+            "a" * 64,
+            "sha256:" + "b" * 64,
+            "2026-12-03T20:00:00Z",
+        )
+        approved = {identifier: (image, finished)}
+        row = {
+            "Id": identifier,
+            "Image": image,
+            "State": {
+                "Status": "exited",
+                "Running": False,
+                "Restarting": False,
+                "ExitCode": 0,
+                "FinishedAt": finished,
+            },
+            "HostConfig": {"RestartPolicy": {"Name": "no"}},
+            "Config": {
+                "Labels": {
+                    "com.docker.compose.project": "synthetic",
+                    "com.docker.compose.service": "backend",
+                    "com.docker.compose.oneoff": "True",
+                }
+            },
+        }
+        controller = Mock()
+        controller.docker.side_effect = [
+            (identifier + "\n").encode(),
+            json.dumps([row]).encode(),
+        ]
+        self.assertTrue(retained_migrators_quiescent(controller, "synthetic", approved))
+        for mutate in (
+            lambda x: x["State"].update(Running=True),
+            lambda x: x["HostConfig"]["RestartPolicy"].update(Name="always"),
+            lambda x: x.update(Image="sha256:" + "c" * 64),
+            lambda x: x["State"].update(FinishedAt="different"),
+        ):
+            changed = json.loads(json.dumps(row))
+            mutate(changed)
+            controller.docker.side_effect = [
+                (identifier + "\n").encode(),
+                json.dumps([changed]).encode(),
+            ]
+            self.assertFalse(
+                retained_migrators_quiescent(controller, "synthetic", approved)
+            )
+        controller.docker.side_effect = [(identifier + "\n" + "d" * 64 + "\n").encode()]
+        self.assertFalse(
+            retained_migrators_quiescent(controller, "synthetic", approved)
+        )
+
+    def test_empty_and_malformed_inventory_fail_closed(self):
+        controller = Mock()
+        controller.docker.return_value = b""
+        self.assertTrue(retained_migrators_quiescent(controller, "synthetic", {}))
+        self.assertFalse(
+            retained_migrators_quiescent(controller, "synthetic", {"bad": ("bad", "")})
+        )
+        controller.docker.side_effect = RuntimeError("daemon unavailable")
+        self.assertFalse(retained_migrators_quiescent(controller, "synthetic", {}))
