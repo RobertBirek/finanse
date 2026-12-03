@@ -270,11 +270,21 @@ class RetainedMigratorWitnessTests(unittest.TestCase):
             json.dumps(row).encode(),
         ]
         self.assertTrue(retained_migrators_quiescent(controller, "synthetic", approved))
+        inspect_args = controller.docker.call_args.args
+        self.assertEqual(inspect_args[0:2], ("inspect", "--format"))
+        self.assertNotIn(".Config.Env", inspect_args[2])
         for index, value in (
-            (3, True),
-            (7, "always"),
+            (0, "d" * 64),
             (1, "sha256:" + "c" * 64),
+            (2, "created"),
+            (3, True),
+            (4, True),
+            (5, 1),
             (6, "different"),
+            (7, "always"),
+            (8, "other-project"),
+            (9, "worker"),
+            (10, "False"),
         ):
             changed = list(row)
             changed[index] = value
