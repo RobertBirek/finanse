@@ -17,6 +17,7 @@ def docker(*args, timeout=45):
 
 def drill(interrupt):
     project = "finanse-migration-drill-" + uuid4().hex[:12]
+    mutable_tag = f"local/{project}:synthetic"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         ident = (
@@ -78,7 +79,7 @@ def drill(interrupt):
                             },
                         },
                         "backend": {
-                            "image": "postgres:16-alpine",
+                            "image": mutable_tag,
                             "entrypoint": ["sh", "-ec", migration, "drill"],
                             "command": ["app"],
                         },
@@ -97,7 +98,7 @@ def drill(interrupt):
             apps[rev] = Application(
                 override,
                 {
-                    service: {"tag": "postgres:16-alpine", "id": ident}
+                    service: {"tag": mutable_tag, "id": ident}
                     for service in ("backend", "worker", "frontend")
                 },
             )
@@ -107,6 +108,20 @@ def drill(interrupt):
             if override is not None:
                 for item in override if isinstance(override, tuple) else (override,):
                     prefix.extend(("-f", str(item)))
+            if args and args[0] == "run":
+                # Swap only the drill's unique tag after the operator has
+                # checked it, then restore it after Compose starts the job.
+                docker("tag", "redis:7-alpine", mutable_tag)
+                try:
+                    changed = (
+                        docker("image", "inspect", "--format", "{{.Id}}", mutable_tag)
+                        .decode()
+                        .strip()
+                    )
+                    assert changed != ident
+                    return docker(*prefix, *args, timeout=timeout)
+                finally:
+                    docker("tag", "postgres:16-alpine", mutable_tag)
             return docker(*prefix, *args, timeout=timeout)
 
         def controlled_docker(*args, **kwargs):
@@ -162,6 +177,7 @@ def drill(interrupt):
             wait_smoke=smoke,
         )
         try:
+            docker("tag", "postgres:16-alpine", mutable_tag)
             compose({}, None, "up", "-d", "--wait", "postgres")
             sql(
                 "CREATE TABLE alembic_version(version_num text); INSERT INTO alembic_version VALUES ('old-head')"
@@ -217,7 +233,10 @@ def drill(interrupt):
             else:
                 raise AssertionError("Fault injection did not trigger")
         finally:
-            compose({}, None, "down", "--volumes", "--remove-orphans")
+            try:
+                compose({}, None, "down", "--volumes", "--remove-orphans")
+            finally:
+                docker("image", "rm", mutable_tag)
 
 
 for interrupt in (True, False):
