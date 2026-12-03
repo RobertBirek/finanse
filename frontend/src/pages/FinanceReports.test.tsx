@@ -48,6 +48,7 @@ describe("FinanceReports", () => {
     expect(
       screen.getByRole("heading", { name: "Raporty" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Raport obejmuje transakcje powiązane z kontami budżetowymi.")).toBeInTheDocument();
     expect(screen.getByText("Przychody")).toBeInTheDocument();
     expect(screen.getByText("Wydatki")).toBeInTheDocument();
     expect(

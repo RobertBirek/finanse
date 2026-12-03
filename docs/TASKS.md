@@ -84,7 +84,9 @@ Backlog zadań ze statusami.
 
 - [x] Pokazać różnicę między potwierdzonym powiązaniem, nowym zapisem i
   decyzją oczekującą w widoku weryfikacji wyciągu.
-- [ ] Odebrać zmianę i wdrożyć oddzielnie frontend, bez migracji i zmian danych.
+- [x] Historyczny odbiór frontendu `f0dda90` (2026-11-22): obserwacja
+  315 s, publiczny health 200, bez błędów i restartów. To zapis ówczesnego
+  wydania, nie nowy test bieżącej produkcji.
 
 ## Stała ścieżka odtwarzania — 2026-11-22
 
@@ -104,8 +106,10 @@ Backlog zadań ze statusami.
   wyciągu. Zachować istniejący ręczny przepływ.
 - [ ] Odbiór integracji w CI na świeżym PostgreSQL: częściowy zapis,
   idempotencja, równoległe zatwierdzenie, przerwany worker i zakres zgody.
-- [ ] Po code review i CI: merge, osobny odbiór pakietu i migracji
-  `5f1d54d40a2e`, uzgodnienie inventory i wdrożenie.
+- [x] Historyczne wydanie `d284e80` (2026-11-22): obserwacja 312 s,
+  publiczny health 200, worker gotowy, bez błędów i restartów. Migracja
+  `5f1d54d40a2e` znajduje się w grafie obecnego wydania. Wynik obserwacji
+  nie zastępuje odrębnych dowodów każdego scenariusza integracyjnego powyżej.
 
 ## Spójny układ aplikacji — 2026-11-21
 

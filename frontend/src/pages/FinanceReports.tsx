@@ -23,6 +23,9 @@ export function FinanceReports() {
         title="Raporty"
         actions={<MonthPicker period={period} onChange={setPeriod} />}
       />
+      <p className="mb-2 text-sm text-gray-500">
+        Raport obejmuje transakcje powiązane z kontami budżetowymi.
+      </p>
       <ExpenseDateBasis />
 
       {summary.isLoading || summary.isPlaceholderData ? (
