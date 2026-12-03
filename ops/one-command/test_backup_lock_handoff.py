@@ -3,8 +3,10 @@
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -158,3 +160,39 @@ class BackupLockHandoffTests(unittest.TestCase):
                 timeout=1,
             )
         self.assertFalse(self.lock_is_available_to_another_process())
+
+    def test_timeout_does_not_wait_for_descendant_holding_output(self):
+        fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        helper = self.root / "backup-with-descendant"
+        pid_file = self.root / "child.pid"
+        helper.write_text(
+            "#!/usr/bin/python3\nimport pathlib,subprocess,time\n"
+            "child = subprocess.Popen(['/usr/bin/python3', '-c', 'import time; time.sleep(20)'], "
+            "start_new_session=True)\n"
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid))\n"
+            "time.sleep(20)\n"
+        )
+        helper.chmod(0o700)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(BackupOutcomeUnknown):
+                run_verified_backup(
+                    helper,
+                    "a" * 40,
+                    "schema",
+                    self.root,
+                    lock_fd=fd,
+                    lock_path=self.lock,
+                    timeout=1,
+                )
+            self.assertLess(time.monotonic() - started, 6)
+            self.assertTrue(pid_file.exists())
+            self.assertFalse(self.lock_is_available_to_another_process())
+        finally:
+            if pid_file.exists():
+                try:
+                    os.kill(int(pid_file.read_text()), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass

@@ -77,25 +77,38 @@ def run_verified_backup(
     ):
         raise ValueError("Backup lock descriptor does not match the approved file")
     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    try:
-        result = subprocess.run(
-            [str(executable), revision, schema, str(evidence), str(lock_fd)],
-            pass_fds=(lock_fd,),
-            env={"PATH": "/usr/bin:/bin", "HOME": "/root", "GH_PROMPT_DISABLED": "1"},
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise BackupOutcomeUnknown(
-            "Backup timed out; retain lock and investigate"
-        ) from None
-    if result.returncode != 0:
-        raise BackupOutcomeUnknown("Backup failed; retain lock and investigate")
-    if len(result.stdout) > 16384:
+    # Descendants may inherit stdout/stderr. Pipes could keep communicate()
+    # waiting after a timeout even when the direct child has been killed.
+    with (
+        tempfile.TemporaryFile(dir=evidence) as stdout,
+        tempfile.TemporaryFile(dir=evidence) as stderr,
+    ):
+        try:
+            result = subprocess.run(
+                [str(executable), revision, schema, str(evidence), str(lock_fd)],
+                pass_fds=(lock_fd,),
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/root",
+                    "GH_PROMPT_DISABLED": "1",
+                },
+                stdout=stdout,
+                stderr=stderr,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise BackupOutcomeUnknown(
+                "Backup timed out; retain lock and investigate"
+            ) from None
+        if result.returncode != 0:
+            raise BackupOutcomeUnknown("Backup failed; retain lock and investigate")
+        stdout.seek(0)
+        raw_result = stdout.read(16385)
+    if len(raw_result) > 16384:
         raise RuntimeError("Invalid backup evidence")
     try:
-        backup = json.loads(result.stdout)
+        backup = json.loads(raw_result)
     except (ValueError, UnicodeError) as error:
         raise RuntimeError("Invalid backup evidence") from error
     if (
