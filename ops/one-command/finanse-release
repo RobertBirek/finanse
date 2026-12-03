@@ -281,13 +281,44 @@ def wait_smoke(cfg, target, stable):
             time.sleep(3)
 
 
-def switch(cfg, override):
-    compose(cfg, override, "up", "-d", "--no-deps", "--no-build", *SERVICES, timeout=150)
+def wait_backend_worker(cfg, expected):
+    """Verify replacement services before serving the new frontend."""
+    names = cfg["containers"]
+    deadline = time.monotonic() + 75
+    while True:
+        try:
+            rows = {x["Name"].lstrip("/"): x for x in inspect(names["backend"], names["worker"])}
+            for service in ("backend", "worker"):
+                item = rows[names[service]]
+                require(item["State"]["Running"] and item["Image"] == expected[service]["id"]
+                        and not item["RestartCount"], f"Replacement {service} is not ready")
+            health = docker("exec", names["backend"], "python", "-c",
+                            "import urllib.request; print(urllib.request.urlopen("
+                            "'http://127.0.0.1:8000/api/health', timeout=5).read().decode())",
+                            timeout=10)
+            require(json.loads(health) == {"status": "ok", "environment": "production"},
+                    "Replacement backend health failed")
+            log = subprocess.run(["/usr/bin/docker", "logs", "--tail", "200", names["worker"]],
+                                 env=ENV, capture_output=True, check=True, timeout=20)
+            require(b"Starting worker for" in log.stdout + log.stderr, "Replacement worker not started")
+            require(docker("exec", names["redis"], "redis-cli", "--raw", "EXISTS",
+                           "arq:queue:health-check").strip() == b"1", "Worker health is missing")
+            return
+        except (RuntimeError, ValueError, KeyError, OSError, subprocess.SubprocessError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
+
+
+def switch(cfg, override, expected):
+    compose(cfg, override, "up", "-d", "--no-deps", "--no-build", "backend", "worker", timeout=150)
+    wait_backend_worker(cfg, expected)
+    compose(cfg, override, "up", "-d", "--no-deps", "--no-build", "frontend", timeout=150)
 
 
 def restore_application(cfg, old_override, old_images, stable):
     images(old_images)
-    switch(cfg, old_override)
+    switch(cfg, old_override, old_images)
     wait_smoke(cfg, old_images, stable)
 
 
@@ -363,7 +394,7 @@ def release(cfg, revision, directory):
         started = dt.datetime.now(dt.UTC).isoformat()
         live_metadata = Path(cfg["active_release"])
         try:
-            switch(cfg, next_override)
+            switch(cfg, next_override, candidate["images"])
             wait_smoke(cfg, candidate["images"], stable)
             for _ in range(6):
                 time.sleep(15)

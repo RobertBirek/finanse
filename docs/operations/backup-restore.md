@@ -6,17 +6,19 @@ Git.
 
 ## Ingress Network Rollout
 
-The final Task 7 rollout uses the external bridge `finanse_ingress`
-(`172.24.0.0/24`). NPMplus has the fixed address `172.24.0.2`; only
-`finanse-frontend` and NPMplus join this network. The frontend also joins
-`finanse_internal`, while `finanse-backend` joins only `finanse_internal`.
+The production ingress uses Caddy and the external bridge `finanse_ingress`.
+The frontend pins the unique Caddy IPv4 resolved on that network at startup;
+it stops on DNS failure or address drift and restarts only after a new pin is
+established. Do not assign trust to a whole subnet or to a historical address.
+The frontend also joins `finanse_internal`, while `finanse-backend` joins only
+`finanse_internal`. Verify network membership and DNS uniqueness before release.
 Do not attach or recreate running containers while preparing this configuration.
 
 Before the approved rollout, verify both persistent stacks without printing
 their secrets:
 
 ```bash
-docker compose -f /docker/npmplus/compose.yaml --env-file /docker/npmplus/.env config > /dev/null
+docker inspect caddy --format '{{json .NetworkSettings.Networks}}' > /dev/null
 docker compose -f /docker/finanse/compose.yaml -f /docker/finanse/compose.prod.yaml --env-file /docker/finanse/.env config > /dev/null
 docker network inspect finanse_ingress
 ```

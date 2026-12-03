@@ -75,13 +75,13 @@ def test_malformed_forwarded_chain_falls_back_to_trusted_peer(monkeypatch):
     )
 
 
-def test_frontend_normalizes_npmplus_client_ip_before_backend() -> None:
+def test_frontend_normalizes_caddy_client_ip_before_backend() -> None:
     config = (Path(__file__).parents[3] / "frontend" / "nginx.conf").read_text()
 
-    assert "set_real_ip_from 172.24.0.2;" in config
+    assert "include /run/finanse-live/caddy-realip.conf;" in config
     assert "real_ip_header X-Forwarded-For;" in config
     assert "real_ip_recursive on;" in config
-    assert config.index("set_real_ip_from") < config.index("location / {")
+    assert config.index("include /run/finanse-live/caddy-realip.conf;") < config.index("location / {")
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in config
     assert "proxy_set_header X-Real-IP $remote_addr;" in config
     assert "$proxy_add_x_forwarded_for" not in config

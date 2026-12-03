@@ -61,7 +61,7 @@ def prepare_release(
         raise ValueError("Release output must be a new directory")
     output.mkdir(mode=0o700)
     archive = git(
-        repository, "archive", "--format=tar", sha, "backend", "frontend/nginx.conf"
+        repository, "archive", "--format=tar", sha, "backend", "frontend/nginx.conf", "frontend/ingress-watch.sh"
     )
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
         # Normalization must never follow a link into another subtree or input.
@@ -99,6 +99,8 @@ def prepare_release(
         "RUN rm -rf /usr/share/nginx/html/*\n"
         "COPY frontend-dist/ /usr/share/nginx/html/\n"
         "COPY source/frontend/nginx.conf /etc/nginx/conf.d/default.conf\n"
+        "COPY source/frontend/ingress-watch.sh /opt/finanse/ingress-watch.sh\n"
+        'CMD ["/bin/sh", "/opt/finanse/ingress-watch.sh"]\n'
         # Fail before deployment if nginx cannot read the index OR nested assets.
         # su preserves the inherited runtime USER instead of overriding it.
         "RUN su -s /bin/sh nginx -c 'test -r /usr/share/nginx/html/index.html && "

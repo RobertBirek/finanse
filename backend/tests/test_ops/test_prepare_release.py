@@ -25,7 +25,7 @@ def release_input(tmp_path, monkeypatch):
     module = load_module()
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w") as bundle:
-        for name in ("backend/app/main.py", "frontend/nginx.conf"):
+        for name in ("backend/app/main.py", "frontend/nginx.conf", "frontend/ingress-watch.sh"):
             data = b"test source\n"
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -72,6 +72,9 @@ def test_release_removes_code_binds_and_pins_all_images(release_input):
         assert 'org.opencontainers.image.revision="' + "a" * 40 + '"' in dockerfile
     assert (output / "source/backend/app/main.py").is_file()
     assert (output / "frontend-dist/index.html").is_file()
+    dockerfile = (output / "Dockerfile.frontend").read_text()
+    assert "COPY source/frontend/ingress-watch.sh /opt/finanse/ingress-watch.sh" in dockerfile
+    assert 'CMD ["/bin/sh", "/opt/finanse/ingress-watch.sh"]' in dockerfile
     with pytest.raises(ValueError, match="new directory"):
         module.prepare_release(**args)
 
@@ -165,6 +168,7 @@ def test_backend_copy_modes_survive_private_umask_preserving_bytes_and_executabl
             ("backend/app/nested/module.py", 0o600, b"VALUE = 7\n"),
             ("backend/scripts/entry.sh", 0o700, b"#!/bin/sh\nexit 0\n"),
             ("frontend/nginx.conf", 0o644, b"# synthetic\n"),
+            ("frontend/ingress-watch.sh", 0o644, b"#!/bin/sh\n"),
         ]:
             info = tarfile.TarInfo(name)
             info.mode, info.size = mode, len(content)
@@ -343,6 +347,7 @@ class WorkerSettings: pass
             ("backend/app/nested/value.py", b"VALUE = 7\n"),
             ("backend/.env", b"TOKEN=must-not-be-read\n"),
             ("frontend/nginx.conf", b"# synthetic\n"),
+            ("frontend/ingress-watch.sh", b"#!/bin/sh\n"),
         ]:
             info = tarfile.TarInfo(name)
             info.mode = 0o644
