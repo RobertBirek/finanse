@@ -1408,6 +1408,12 @@ Statusy: `[ ]` pending, `[~]` in progress, `[x]` done, `[-]` cancelled
 - [x] Osobna zgoda na deploy/migrację produkcji02.11; lokalny main FF84c9c27 i spójne
   wydanie z aktywnym OpenAI. Bez przygotowania starych PDF/backfillu lub importów.
 
+- [x] Aktualizacja historycznej sprawy Velo: 12.11 wykonano odczytową analizę
+  źródła i osobno zatwierdzoną operację dla października. Zachowany dowód
+  potwierdza uzgodnienie salda końca miesiąca w tamtym momencie, a nie każdej
+  operacji. Poniższe wpisy o brakach z 27–28.10 są historyczne i nie dowodzą obecnego braku dokumentów;
+  aktualne źródła i stan księgi wymagają osobnego odczytu.
+
 - [x] Nowe wyciągi28.10: inwentaryzacja46 plików, odczyt zakresów Velo/ING/Citi/
   Revolut, kontrola sald i nakładania źródeł, raport bez zmian produkcji.
 - [x] Uzupełnione źródła Velo: sierpniowy rachunek i poprzednia karta do17.09.
