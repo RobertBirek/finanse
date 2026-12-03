@@ -238,6 +238,8 @@ class BackupLockHandoffTests(unittest.TestCase):
                     evidence_directory=self.root,
                     retained_migrators={},
                     verify_approval=approval,
+                    verify_initial_preflight=Mock(),
+                    verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
                     verify_fence_and_preflight=preflight,
                     inhibit_restore=Mock(),
@@ -276,6 +278,8 @@ class BackupLockHandoffTests(unittest.TestCase):
                     evidence_directory=self.root,
                     retained_migrators={},
                     verify_approval=Mock(side_effect=RuntimeError("approval")),
+                    verify_initial_preflight=Mock(),
+                    verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
                     verify_fence_and_preflight=Mock(),
                     inhibit_restore=Mock(),
@@ -317,6 +321,8 @@ class BackupLockHandoffTests(unittest.TestCase):
                     evidence_directory=self.root,
                     retained_migrators={},
                     verify_approval=Mock(),
+                    verify_initial_preflight=Mock(),
+                    verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
                     verify_fence_and_preflight=preflight,
                     inhibit_restore=Mock(),
@@ -333,3 +339,55 @@ class BackupLockHandoffTests(unittest.TestCase):
             ).returncode,
             0,
         )
+
+    def test_preflight_failure_blocks_fence_and_backup(self):
+        for stage in ("initial", "locked"):
+            with self.subTest(stage=stage):
+                backup_fd = os.open(self.lock, os.O_RDWR)
+                deploy = self.root / "deploy.lock"
+                deploy.touch(mode=0o600, exist_ok=True)
+                deploy_fd = os.open(deploy, os.O_RDWR)
+                fence = Mock()
+                initial = (
+                    Mock(side_effect=RuntimeError("initial"))
+                    if stage == "initial"
+                    else Mock()
+                )
+                locked = (
+                    Mock(side_effect=RuntimeError("locked"))
+                    if stage == "locked"
+                    else Mock()
+                )
+                release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+                try:
+                    with patch("migration_operator.run_verified_backup") as backup:
+                        with self.assertRaisesRegex(RuntimeError, stage):
+                            run_prepared_migration(
+                                release,
+                                Mock(),
+                                {},
+                                {},
+                                {},
+                                deploy_lock_fd=deploy_fd,
+                                deploy_lock_path=deploy,
+                                backup_lock_fd=backup_fd,
+                                backup_lock_path=self.lock,
+                                backup_executable=self.root / "backup",
+                                evidence_directory=self.root,
+                                retained_migrators={},
+                                verify_approval=Mock(),
+                                verify_initial_preflight=initial,
+                                verify_locked_preflight=locked,
+                                fence_and_drain=fence,
+                                verify_fence_and_preflight=Mock(),
+                                inhibit_restore=Mock(),
+                                prepare_restore_runtime=Mock(),
+                                fence_application=Mock(),
+                            )
+                        fence.assert_not_called()
+                        backup.assert_not_called()
+                        if stage == "initial":
+                            locked.assert_not_called()
+                finally:
+                    os.close(backup_fd)
+                    os.close(deploy_fd)

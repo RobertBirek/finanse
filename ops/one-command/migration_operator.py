@@ -394,6 +394,8 @@ def run_prepared_migration(
     evidence_directory: Path,
     retained_migrators: Mapping[str, tuple[str, str]],
     verify_approval: Callable[[], None],
+    verify_initial_preflight: Callable[[], None],
+    verify_locked_preflight: Callable[[], None],
     fence_and_drain: Callable[[], None],
     verify_fence_and_preflight: Callable[[dict], None],
     inhibit_restore: Callable[[], None],
@@ -411,12 +413,14 @@ def run_prepared_migration(
     if not re.fullmatch(r"[a-f0-9]{40}", release.candidate_revision):
         raise ValueError("An exact candidate revision is required")
     verify_approval()
+    verify_initial_preflight()
     hold_approved_lock(deploy_lock_fd, deploy_lock_path)
     hold_approved_lock(backup_lock_fd, backup_lock_path)
     if os.fstat(deploy_lock_fd).st_ino == os.fstat(backup_lock_fd).st_ino and (
         os.fstat(deploy_lock_fd).st_dev == os.fstat(backup_lock_fd).st_dev
     ):
         raise ValueError("Deploy and backup locks must be distinct")
+    verify_locked_preflight()
     fence_and_drain()
     backup = run_verified_backup(
         backup_executable,

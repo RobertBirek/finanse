@@ -249,6 +249,8 @@ def drill(interrupt):
                     evidence_directory=root,
                     retained_migrators={},
                     verify_approval=lambda: None,
+                    verify_initial_preflight=lambda: None,
+                    verify_locked_preflight=lambda: None,
                     fence_and_drain=lambda: None,
                     verify_fence_and_preflight=verify_synthetic_preflight,
                     inhibit_restore=inhibitor.ensure,
