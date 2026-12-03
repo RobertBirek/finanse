@@ -52,6 +52,17 @@ print(json.dumps(rows))
 """
 
 
+def standalone_config(source: Path) -> str:
+    """Use a loopback-only synthetic trust pin when testing nginx without Caddy."""
+    config = source.read_text()
+    realip = "include /run/finanse-live/caddy-realip.conf;"
+    trusted = "include /run/finanse-live/caddy-trusted.conf;"
+    assert config.count(realip) == config.count(trusted) == 1
+    return config.replace(realip, "set_real_ip_from 127.0.0.1;").replace(
+        trusted, "127.0.0.1 1;"
+    )
+
+
 def docker(*args: str) -> str:
     return subprocess.check_output(
         ["docker", *args], text=True, stderr=subprocess.PIPE, timeout=90
@@ -71,7 +82,7 @@ def proxy_results(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, st
     path = tmp_path_factory.mktemp("owned-proxy") / "default.conf"
     source = Path(__file__).resolve().parents[3] / "frontend/nginx.conf"
     path.write_text(
-        source.read_text().replace("http://backend:8000", "http://127.0.0.1:8000")
+        standalone_config(source).replace("http://backend:8000", "http://127.0.0.1:8000")
         + "\nserver { listen 127.0.0.1:8000; client_max_body_size 0;"
         " location / { return 204; } }\n"
     )
@@ -177,7 +188,7 @@ def test_frontend_resolves_replaced_backend_without_restarting(tmp_path: Path) -
     config_dir = tmp_path
     # The Docker daemon mounts the individual files created by the test.
     frontend_config = config_dir / "frontend.conf"
-    frontend_config.write_bytes(source.read_bytes())
+    frontend_config.write_text(standalone_config(source))
 
     with ExitStack() as cleanup:
         network = docker("network", "create", "--internal", "finanse-proxy-dns-" + token)
