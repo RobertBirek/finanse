@@ -2,7 +2,7 @@ network:
   name: finanse_ingress
   subnet: 172.24.0.0/24
 services:
-  npmplus: 172.24.0.2
+  caddy: dynamically-resolved
   finanse-frontend: [finanse_ingress, finanse_internal]
   finanse-backend: [finanse_internal]
   shared_proxy: []

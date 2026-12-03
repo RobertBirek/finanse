@@ -85,16 +85,47 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "rendered Compose configuration change"):
             release.compare_compose(before, after, {"images": images})
 
+    def test_backend_worker_gate_checks_images_health_and_worker_start(self):
+        names = {"backend": "backend", "worker": "worker", "redis": "redis"}
+        expected = {name: {"id": name + "-image"} for name in ("backend", "worker")}
+        rows = [{"Name": "/" + name, "Image": name + "-image", "State": {"Running": True},
+                 "RestartCount": 0} for name in ("backend", "worker")]
+        process = subprocess.CompletedProcess([], 0, stdout=b"Starting worker for", stderr=b"")
+        with (patch.object(release, "inspect", return_value=rows),
+              patch.object(release, "docker", side_effect=[b'{"status":"ok","environment":"production"}', b"1"]),
+              patch.object(release.subprocess, "run", return_value=process)):
+            release.wait_backend_worker({"containers": names}, expected)
+        rows[0]["Image"] = "unexpected"
+        with (patch.object(release, "inspect", return_value=rows),
+              patch.object(release.time, "monotonic", side_effect=[0, 100])):
+            with self.assertRaisesRegex(RuntimeError, "backend is not ready"):
+                release.wait_backend_worker({"containers": names}, expected)
+
+    def test_failed_backend_or_worker_readiness_does_not_switch_frontend(self):
+        expected = {name: {"id": name} for name in release.SERVICES}
+        with (patch.object(release, "compose") as compose,
+              patch.object(release, "wait_backend_worker", side_effect=RuntimeError("not ready"))):
+            with self.assertRaisesRegex(RuntimeError, "not ready"):
+                release.switch({}, "/candidate.yaml", expected)
+            compose.assert_called_once_with({}, "/candidate.yaml", "up", "-d", "--no-deps",
+                                            "--no-build", "backend", "worker", timeout=150)
+
     def test_rollback_uses_only_approved_images_and_checks_runtime(self):
         old = {name: {"tag": name + ":old", "id": "expected"} for name in release.SERVICES}
         stable = {"postgres": ["container", "image", "time"]}
         with (patch.object(release, "images") as pins,
               patch.object(release, "compose") as compose,
+              patch.object(release, "wait_backend_worker") as ready,
               patch.object(release, "wait_smoke") as smoke):
             release.restore_application({}, "/exact/old.yaml", old, stable)
             pins.assert_called_once_with(old)
-            compose.assert_called_once_with({}, "/exact/old.yaml", "up", "-d", "--no-deps", "--no-build",
-                                            "backend", "worker", "frontend", timeout=150)
+            self.assertEqual(compose.call_args_list, [
+                unittest.mock.call({}, "/exact/old.yaml", "up", "-d", "--no-deps", "--no-build",
+                                   "backend", "worker", timeout=150),
+                unittest.mock.call({}, "/exact/old.yaml", "up", "-d", "--no-deps", "--no-build",
+                                   "frontend", timeout=150),
+            ])
+            ready.assert_called_once_with({}, old)
             smoke.assert_called_once_with({}, old, stable)
             compose.reset_mock()
             pins.side_effect = RuntimeError("rollback image changed")

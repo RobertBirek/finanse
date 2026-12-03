@@ -39,6 +39,8 @@ services:
     <<: *app
     image: ${RELEASE_WORKER:?}
     command: [arq, app.worker.WorkerSettings]
+  caddy:
+    image: nginx:alpine
   frontend:
     image: ${RELEASE_FRONTEND:?}
     ports: ["127.0.0.1:5178:80"]
