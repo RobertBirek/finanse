@@ -6,12 +6,13 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.finance.models import CategoryBudget
+from app.finance.models import BudgetHistoryStart, CategoryBudget
 from app.finance.schemas import (
     AccountCreate,
     CategoryBudgetCreate,
@@ -30,8 +31,32 @@ from app.finance.service import (
     get_budgets,
     update_budget,
 )
+from app.identity.models import User
 from app.identity.router import get_current_user
 from app.main import app
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def budget_history_setup(test_database, monkeypatch):
+    if test_database is None:
+        yield
+        return
+    from sqlalchemy import update
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    monkeypatch.setattr("app.finance.budgets._local_today", lambda: date(2026, 8, 15))
+    async with async_sessionmaker(test_database, expire_on_commit=False)() as session:
+        await session.execute(update(BudgetHistoryStart).values(effective_month=date(2026, 8, 1)))
+        await session.commit()
+    yield
+
+
+async def make_user(db_session):
+    user_id = uuid.uuid4()
+    db_session.add(User(id=user_id, email=f"{user_id}@example.test",
+                        password_hash="synthetic", display_name="Test"))
+    await db_session.flush()
+    return user_id
 
 
 async def create_expense_transaction(
@@ -73,7 +98,7 @@ async def create_expense_transaction(
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_category_budget_is_unique_per_user_and_category(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session,
         user_id,
@@ -95,7 +120,7 @@ async def test_category_budget_is_unique_per_user_and_category(db_session) -> No
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_and_get_budget(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -118,8 +143,8 @@ async def test_create_and_get_budget(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_update_budget_only_own(db_session) -> None:
-    owner = uuid.uuid4()
-    other = uuid.uuid4()
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
     category = await create_category(
         db_session, owner, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -147,8 +172,8 @@ async def test_update_budget_only_own(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_delete_budget_only_own(db_session) -> None:
-    owner = uuid.uuid4()
-    other = uuid.uuid4()
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
     category = await create_category(
         db_session, owner, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -168,7 +193,7 @@ async def test_delete_budget_only_own(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_budget_rejects_income_category(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Wyplata", type="income")
     )
@@ -184,8 +209,8 @@ async def test_create_budget_rejects_income_category(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_budget_rejects_foreign_category(db_session) -> None:
-    owner = uuid.uuid4()
-    other = uuid.uuid4()
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
     category = await create_category(
         db_session, other, CategoryCreate(name="Prywatna", type="expense")
     )
@@ -209,7 +234,7 @@ def test_budget_schema_rejects_non_positive_amount(amount_pln) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_empty(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
 
     status = await get_budget_status(db_session, user_id, month=8, year=2026)
 
@@ -221,7 +246,7 @@ async def test_budget_status_empty(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_zero_spending(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Zdrowie", type="expense")
     )
@@ -246,7 +271,7 @@ async def test_budget_status_zero_spending(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_group_rolls_up_children(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     account = await create_account(db_session, user_id, AccountCreate(name="ING", type="checking"))
     group = await create_category(
         db_session, user_id, CategoryCreate(name="Transport", type="expense")
@@ -280,7 +305,7 @@ async def test_budget_status_group_rolls_up_children(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_leaf_counts_own_spending(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     account = await create_account(db_session, user_id, AccountCreate(name="ING", type="checking"))
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Zdrowie", type="expense")
@@ -308,7 +333,7 @@ async def test_budget_status_leaf_counts_own_spending(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_group_counts_direct_spending(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     account = await create_account(db_session, user_id, AccountCreate(name="ING", type="checking"))
     group = await create_category(
         db_session, user_id, CategoryCreate(name="Transport", type="expense")
@@ -335,7 +360,7 @@ async def test_budget_status_group_counts_direct_spending(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_sorts_items_by_name(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     zakupy = await create_category(
         db_session, user_id, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -379,7 +404,7 @@ async def _budget_api_client(db_session, user_id):
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_and_list_budget_api(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Jedzenie", type="expense")
     )
@@ -402,7 +427,7 @@ async def test_create_and_list_budget_api(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_budget_rejects_income_category_api(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     income = await create_category(
         db_session, user_id, CategoryCreate(name="Wynagrodzenie", type="income")
     )
@@ -419,7 +444,7 @@ async def test_create_budget_rejects_income_category_api(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_create_budget_duplicate_category_api(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Jedzenie", type="expense")
     )
@@ -441,8 +466,8 @@ async def test_create_budget_duplicate_category_api(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_update_budget_api(db_session) -> None:
-    owner = uuid.uuid4()
-    other = uuid.uuid4()
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
     category = await create_category(
         db_session, owner, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -476,8 +501,8 @@ async def test_update_budget_api(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_delete_budget_api(db_session) -> None:
-    owner = uuid.uuid4()
-    other = uuid.uuid4()
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
     category = await create_category(
         db_session, owner, CategoryCreate(name="Zakupy", type="expense")
     )
@@ -501,7 +526,7 @@ async def test_delete_budget_api(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_budget_status_api(db_session) -> None:
-    user_id = uuid.uuid4()
+    user_id = await make_user(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Zdrowie", type="expense")
     )
@@ -518,3 +543,28 @@ async def test_budget_status_api(db_session) -> None:
     assert body["year"] == 2026
     assert len(body["items"]) == 1
     assert body["items"][0]["remaining_pln"] == 100_000
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_budget_versions_keep_history_and_respect_ownership(db_session) -> None:
+    owner = await make_user(db_session)
+    other = await make_user(db_session)
+    category = await create_category(
+        db_session, owner, CategoryCreate(name="Historia", type="expense")
+    )
+    budget = await create_budget(
+        db_session, owner,
+        CategoryBudgetCreate(category_id=category.id, amount_pln=1000),
+    )
+    await update_budget(
+        db_session, owner, budget.id,
+        CategoryBudgetUpdate(amount_pln=2000, effective_month=date(2026, 10, 1)),
+    )
+    assert (await get_budget_status(db_session, owner, month=7, year=2026)).history_available is False
+    assert (await get_budget_status(db_session, owner, month=9, year=2026)).total_budget_pln == 1000
+    assert (await get_budget_status(db_session, owner, month=10, year=2026)).total_budget_pln == 2000
+    assert not await delete_budget(db_session, other, budget.id, date(2026, 11, 1))
+    assert await delete_budget(db_session, owner, budget.id, date(2026, 11, 1))
+    assert (await get_budget_status(db_session, owner, month=10, year=2026)).total_budget_pln == 2000
+    assert (await get_budget_status(db_session, owner, month=11, year=2026)).items == []

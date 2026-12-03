@@ -349,7 +349,14 @@ async def process_local_ocr_job(ctx, job_id: str) -> None:
             await db.commit()
 
 
+async def require_compatibility_schema(ctx: dict) -> None:
+    from app.rollback_schema import require_rollback_schema
+
+    await require_rollback_schema()
+
+
 class WorkerSettings:
+    on_startup = require_compatibility_schema
     functions: ClassVar = [
         process_document,
         prepare_document_review,

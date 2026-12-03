@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.finance.document_guards import guard_bill_account_change, lock_document_mutations
 from app.finance.models import (
     Account,
+    BalanceReconciliationRecord,
     Category,
     CategoryBudget,
     ConditionalRecurringObligation,
@@ -148,6 +149,11 @@ async def delete_account(db: AsyncSession, user_id: uuid.UUID, account_id: uuid.
 
     if await db.scalar(select(CreditCard.id).where(CreditCard.account_id == account_id)):
         raise ValueError("Configured credit card has records; deactivate it instead")
+    if await db.scalar(select(BalanceReconciliationRecord.id).where(
+        BalanceReconciliationRecord.user_id == user_id,
+        BalanceReconciliationRecord.account_id == account_id,
+    ).limit(1)):
+        raise ValueError("Account has records; deactivate it instead of deleting")
     posting = await db.execute(select(Posting.id).where(Posting.account_id == account_id).limit(1))
     scheduled = await db.execute(
         select(ScheduledFinanceItem.id)

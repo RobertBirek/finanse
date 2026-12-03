@@ -157,7 +157,9 @@ async def test_delete_category_with_posting_raises_and_keeps_category(db_session
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_delete_category_with_budget_raises(db_session) -> None:
-    user_id = uuid.uuid4()
+    from tests.test_finance.test_bill_payments import create_owner
+
+    user_id = await create_owner(db_session)
     category = await create_category(
         db_session, user_id, CategoryCreate(name="Jedzenie", type="expense")
     )
@@ -387,7 +389,9 @@ async def test_update_account_api_returns_updated_account(db_session) -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_delete_category_api_204_404_409(db_session) -> None:
-    owner = uuid.uuid4()
+    from tests.test_finance.test_bill_payments import create_owner
+
+    owner = await create_owner(db_session)
     other = uuid.uuid4()
     category = await create_category(
         db_session, owner, CategoryCreate(name="Jedzenie", type="expense")

@@ -13,6 +13,9 @@ from app.security.rate_limit import close_redis_client
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    from app.rollback_schema import require_rollback_schema
+
+    await require_rollback_schema()
     if not settings.DOCUMENT_VISION_ENABLED:
         from app.documents.processing_policy import set_vision_policy
 

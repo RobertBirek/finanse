@@ -121,7 +121,8 @@ def test_conditional_obligation_timestamp_migration_precedes_import_evidence_hea
     config.set_main_option("script_location", str(backend / "migrations"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["e6f7a8b9c0d1"]
+    assert len(scripts.get_heads()) == 1
+    assert "e6f7a8b9c0d1" in {revision.revision for revision in scripts.walk_revisions()}
     path = backend / "migrations/versions/d4e5f6a7b8c9_conditional_obligation_timestamps.py"
     spec = importlib.util.spec_from_file_location("conditional_obligation_timestamps", path)
     migration = importlib.util.module_from_spec(spec)
@@ -153,7 +154,8 @@ def test_import_evidence_link_migration_is_the_only_alembic_head(monkeypatch) ->
     config.set_main_option("script_location", str(backend / "migrations"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["e6f7a8b9c0d1"]
+    assert len(scripts.get_heads()) == 1
+    assert "e6f7a8b9c0d1" in {revision.revision for revision in scripts.walk_revisions()}
     path = backend / "migrations/versions/e6f7a8b9c0d1_conditional_obligation_import_evidence.py"
     spec = importlib.util.spec_from_file_location("conditional_obligation_import_evidence", path)
     migration = importlib.util.module_from_spec(spec)
@@ -309,7 +311,7 @@ async def test_timestamp_migration_preserves_obligation_for_orm_and_forecast(
     assert migrated["updated_at"] is not None
 
     # The current ORM includes import_evidence_id; exercise it only on head.
-    await database.migrate("upgrade", "e6f7a8b9c0d1")
+    await database.migrate("upgrade", "head")
     await database.verify_child()
     engine = create_async_engine(database.url)
     try:
