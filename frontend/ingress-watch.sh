@@ -32,7 +32,7 @@ stop_nginx() {
     kill -TERM "$nginx_pid" 2>/dev/null || true
     wait "$nginx_pid" 2>/dev/null || true
 }
-trap 'stop_nginx; exit 0' TERM INT
+trap 'stop_nginx; exit 0' TERM INT QUIT
 while kill -0 "$nginx_pid" 2>/dev/null; do
     sleep 2 &
     wait $! || true

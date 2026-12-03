@@ -76,6 +76,12 @@ def main() -> None:
             probe = '''import json,urllib.request,urllib.error\nbase="http://frontend/api/health"\nr=urllib.request.Request(base,headers={"Host":"finanse.birek.online","X-Forwarded-For":"203.0.113.75","X-Forwarded-Proto":"https"})\nwith urllib.request.urlopen(r) as x: d=json.load(x)\nassert d["xff"]!="203.0.113.75" and d["proto"]=="http",d\n'''
             docker('exec', backend, 'python', '-c', probe)
             print('PASS: direct peer cannot spoof forwarding headers')
+            dc('stop', '-t', '5', 'frontend')
+            exit_code = docker('inspect', frontend, '--format', '{{.State.ExitCode}}')
+            assert exit_code == '0', f'frontend did not stop gracefully: exit {exit_code}'
+            dc('start', 'frontend')
+            wait_for(is_ready)
+            print('PASS: frontend handles the nginx image stop signal gracefully')
             restart_count = int(docker('inspect', frontend, '--format', '{{.RestartCount}}'))
             dc('stop', 'caddy')
             wait_for(lambda: int(docker('inspect', frontend, '--format', '{{.RestartCount}}')) > restart_count)
