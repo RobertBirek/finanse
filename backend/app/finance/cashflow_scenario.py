@@ -19,7 +19,9 @@ class FinanceScenarioInput(BaseModel):
     amount_minor: StrictInt = Field(gt=0, le=MAX_SAFE_MINOR)
     currency: Literal["PLN", "EUR", "USD"]
     installments: StrictInt = Field(default=1, ge=1, le=120)
-    fx_rate: Decimal = Field(gt=0, lt=1000000, allow_inf_nan=False)
+    fx_rate: Decimal = Field(
+        gt=0, lt=1000000, max_digits=12, decimal_places=6, allow_inf_nan=False
+    )
     fee_pln_minor: StrictInt = Field(default=0, ge=0, le=MAX_SAFE_MINOR)
 
     @model_validator(mode="after")

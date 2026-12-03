@@ -26,3 +26,18 @@ async def test_history_refuses_unknown_account():
     db = SimpleNamespace(scalar=AsyncMock(return_value=None), scalars=AsyncMock())
     assert await reconciliation_history(db, uuid4(), uuid4()) is None
     db.scalars.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_empty_account_with_saved_reconciliation_cannot_be_deleted(db_session):
+    from app.finance.reconciliation_history import save_reconciliation
+    from app.finance.schemas import AccountCreate
+    from app.finance.service import create_account, delete_account
+    from tests.test_finance.test_bill_payments import create_owner
+
+    owner = await create_owner(db_session)
+    account = await create_account(db_session, owner, AccountCreate(name="Konto", type="checking"))
+    await save_reconciliation(db_session, owner, account.id, date(2026, 12, 3), 0)
+    with pytest.raises(ValueError, match="Account has records"):
+        await delete_account(db_session, owner, account.id)

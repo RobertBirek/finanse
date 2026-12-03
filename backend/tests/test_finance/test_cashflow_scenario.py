@@ -204,6 +204,12 @@ async def test_finance_scenario_endpoint_converts_and_keeps_incomplete_forecast(
             },
         )
         assert invalid.status_code == 422
+        excessive_precision = await client.post(
+            "/cashflow/scenario",
+            json={"expense_date": "2026-11-02", "amount_minor": 1000,
+                  "currency": "EUR", "fx_rate": "4.1234567"},
+        )
+        assert excessive_precision.status_code == 422
     forecast.assert_awaited_once_with(db, owner.id)
     assert db.mock_calls == []
 
