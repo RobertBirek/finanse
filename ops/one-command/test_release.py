@@ -19,6 +19,9 @@ assert spec is not None
 release = importlib.util.module_from_spec(spec)
 loader.exec_module(release)
 
+GATES = ["external_configuration_scope_review", "approval", "ci_build", "verify_release", "backup_restore",
+         "fenced_retention", "rollback_compatibility", "runtime"]
+
 
 class ReleaseTests(unittest.TestCase):
     def test_locked_preflight_binds_candidate_schema_pins_and_all_live_services(self):
@@ -26,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
         baseline = {"revision": previous, "schema": "schema1", "images": {
             s: {"id": "sha256:" + str(i) * 64} for i, s in enumerate(release.SERVICES, 1)}}
         report = {"report_version": 2, "candidate": candidate, "action": "app_only",
-                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "reason_codes": [], "pending_migrations": [], "required_gates": GATES, "schema_from": "schema1",
                   "schema_to": "schema1", "checker_bundle_sha256": "bundle",
                   "toolchain_sha256": "toolchain", "review_scope_sha256": "scope",
                   "service_revisions": {s: previous for s in release.SERVICES},
@@ -35,7 +38,8 @@ class ReleaseTests(unittest.TestCase):
         for field, value in (("candidate", previous), ("action", "blocked"),
                              ("pending_migrations", ["migration"]), ("schema_to", "schema2"),
                              ("checker_bundle_sha256", "other"), ("toolchain_sha256", "other"),
-                             ("review_scope_sha256", None), ("reason_codes", ["drift"])):
+                             ("review_scope_sha256", None), ("reason_codes", ["drift"]),
+                             ("required_gates", ["rebuild_and_verify_runtime"])):
             with self.subTest(field=field), self.assertRaises(RuntimeError):
                 release.require_locked_preflight({**report, field: value}, candidate, baseline,
                                                  "bundle", "toolchain", "scope")
@@ -59,7 +63,7 @@ class ReleaseTests(unittest.TestCase):
         cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
                "project": "finanse", "env_file": "/private/env"}
         report = {"report_version": 2, "candidate": candidate, "action": "app_only",
-                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "reason_codes": [], "pending_migrations": [], "required_gates": GATES, "schema_from": "schema1",
                   "schema_to": "schema1", "checker_bundle_sha256": "1" * 64,
                   "toolchain_sha256": "1" * 64, "review_scope_sha256": "1" * 64,
                   "service_revisions": {s: previous for s in release.SERVICES},
@@ -104,7 +108,7 @@ class ReleaseTests(unittest.TestCase):
         candidate = {"images": {s: {"id": s + "-new"} for s in release.SERVICES}}
         pins = "1" * 64
         report = {"report_version": 2, "candidate": candidate_sha, "action": "app_only",
-                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "reason_codes": [], "pending_migrations": [], "required_gates": GATES, "schema_from": "schema1",
                   "schema_to": "schema1", "checker_bundle_sha256": pins, "toolchain_sha256": pins,
                   "review_scope_sha256": pins, "service_revisions": {s: previous for s in release.SERVICES},
                   "image_ids": {s: s + "-id" for s in release.SERVICES}}

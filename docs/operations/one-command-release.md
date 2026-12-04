@@ -22,7 +22,8 @@ i uprawnienia. Launcher sprawdza pin pakietu, toolchainu, spisu, dowodu zakresu,
 readiness oraz rzeczywisty receipt akceptacji. Kontroler przekazuje bieżący
 override jako ostatni Compose i weryfikuje schemat, rewizje, obrazy wszystkich
 usług oraz piny raportu. Wynik inny niż `app_only` albo oczekująca migracja
-blokują przełączenie.
+blokują przełączenie. Nieznana dodatkowa bramka, w tym konieczność przebudowy
+i weryfikacji runtime'u po zmianie zależności backendu, wymaga osobnej procedury.
 
 Po wyrenderowaniu docelowego Compose kontroler uruchamia osobno zaakceptowany,
 przypięty verifier obrazów z rzeczywistymi numerycznymi UID:GID backendu i workera.

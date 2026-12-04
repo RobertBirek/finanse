@@ -55,6 +55,13 @@ def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchai
             and report.get("reason_codes") == [] and report.get("pending_migrations") == []
             and report.get("schema_from") == baseline["schema"]
             and report.get("schema_to") == baseline["schema"], "Release preflight blocked")
+    gates = report.get("required_gates")
+    known_gates = {"external_configuration_scope_review", "approved_tooling_review", "approval", "ci_build",
+                   "verify_release", "backup_restore", "fenced_retention", "rollback_compatibility", "runtime"}
+    require(isinstance(gates, list) and all(isinstance(g, str) for g in gates)
+            and len(gates) == len(set(gates))
+            and known_gates - {"approved_tooling_review"} <= set(gates) <= known_gates,
+            "Unsupported release preflight gate")
     require(report.get("checker_bundle_sha256") == bundle_sha256
             and report.get("toolchain_sha256") == toolchain_sha256
             and report.get("review_scope_sha256") == scope_sha256,
