@@ -46,7 +46,8 @@ z metadanymi dopiero po zaliczonym wydaniu.
 Plan funkcji i niezależnie przejrzane narzędzie po przełączeniu są obowiązkowe
 dla tej ścieżki. Plan 0600 zawiera dokładnie `version`, `candidate`, `image_ids`,
 `ci_run`, posortowane `changed_paths`, `scope`, `account_email`, `caddy_id`,
-`ingress_network_id`, `browser_image_id`, `synthetic_evidence`,
+`ingress_network_id`, `ingress_network_name`, `backend_container`, `frontend_container`,
+`browser_image_id`, `synthetic_evidence`,
 `synthetic_evidence_sha256`, `browser_security`, `openssl_sha256`, `docker_sha256`,
 `ca_bundle_sha256` i `review_result`. Obsługiwany zakres
 `reports_ingress_v1` ogranicza zmiany aplikacji do raportów i wskazanych plików

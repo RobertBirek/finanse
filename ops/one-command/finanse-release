@@ -151,7 +151,8 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
     require(sha(path) == desc["feature_plan_sha256"], "Feature plan changed")
     plan = read(path)
     fields = {"version", "candidate", "image_ids", "ci_run", "changed_paths", "scope", "account_email",
-              "caddy_id", "ingress_network_id", "browser_image_id", "synthetic_evidence",
+              "caddy_id", "ingress_network_id", "ingress_network_name", "backend_container", "frontend_container",
+              "browser_image_id", "synthetic_evidence",
               "synthetic_evidence_sha256", "browser_security", "openssl_sha256", "docker_sha256",
               "ca_bundle_sha256", "review_result"}
     require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
@@ -164,6 +165,11 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
     require(isinstance(plan["account_email"], str) and len(plan["account_email"]) <= 254
             and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", plan["account_email"]) is not None,
             "Invalid feature probe account")
+    require(plan["backend_container"] == cfg["containers"]["backend"]
+            and plan["frontend_container"] == cfg["containers"]["frontend"]
+            and all(isinstance(plan[k], str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", plan[k])
+                    for k in ("backend_container", "frontend_container", "ingress_network_name")),
+            "Invalid feature runtime names")
     require(all(isinstance(plan[k], str) and DIGEST.fullmatch(plan[k]) is not None
                 for k in ("caddy_id", "ingress_network_id", "synthetic_evidence_sha256", "openssl_sha256",
                           "docker_sha256", "ca_bundle_sha256"))
@@ -185,6 +191,8 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
                 and re.fullmatch(r"frontend/src/(?:[^/]+/)*[^/]+\.test\.tsx?", changed) is None
                 and changed not in supported):
             raise RuntimeError("Unsupported feature scope")
+    require(isinstance(plan["synthetic_evidence"], str)
+            and Path(plan["synthetic_evidence"]).is_absolute(), "Invalid synthetic feature evidence path")
     evidence_path = private_file(plan["synthetic_evidence"])
     require(sha(evidence_path) == plan["synthetic_evidence_sha256"], "Synthetic feature evidence changed")
     evidence = read(evidence_path)

@@ -117,6 +117,8 @@ class ReleaseTests(unittest.TestCase):
             plan = {"version": 1, "candidate": candidate_sha, "image_ids": image_ids, "ci_run": 42,
                     "changed_paths": paths, "scope": "reports_ingress_v1", "account_email": "person@example.com",
                     "caddy_id": "c" * 64, "ingress_network_id": "d" * 64,
+                    "ingress_network_name": "synthetic_ingress", "backend_container": "backend",
+                    "frontend_container": "frontend",
                     "browser_image_id": "sha256:" + "e" * 64, "synthetic_evidence": str(evidence_path),
                     "synthetic_evidence_sha256": release.sha(evidence_path),
                     "browser_security": "container_only_network_none_chromium_sandbox_disabled",
@@ -124,30 +126,36 @@ class ReleaseTests(unittest.TestCase):
                     "review_result": "accepted_no_open_critical_or_important"}
             plan_path.write_text(json.dumps(plan))
             desc = {"feature_plan": str(plan_path), "feature_plan_sha256": release.sha(plan_path)}
+            cfg = {"repository": "/repo", "containers": {"backend": "backend", "frontend": "frontend"}}
             with (patch.object(release, "private_file", side_effect=lambda p: Path(p)),
                   patch.object(release, "run", return_value=("\0".join(paths) + "\0").encode())):
-                self.assertEqual(release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                self.assertEqual(release.require_feature_plan(cfg, desc, candidate_sha,
                                                                {"revision": previous}, candidate, 42), plan)
                 with self.assertRaisesRegex(RuntimeError, "Feature plan mismatch"):
-                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                    release.require_feature_plan(cfg, desc, candidate_sha,
                                                  {"revision": previous}, candidate, 43)
                 with (patch.object(release, "run", return_value=b"backend/requirements.txt\0"),
                       self.assertRaisesRegex(RuntimeError, "source scope mismatch")):
-                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                    release.require_feature_plan(cfg, desc, candidate_sha,
                                                  {"revision": previous}, candidate, 42)
                 unsupported = {**plan, "changed_paths": ["backend/requirements.txt"]}
                 plan_path.write_text(json.dumps(unsupported))
                 desc["feature_plan_sha256"] = release.sha(plan_path)
                 with (patch.object(release, "run", return_value=b"backend/requirements.txt\0"),
                       self.assertRaisesRegex(RuntimeError, "Unsupported feature scope")):
-                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                    release.require_feature_plan(cfg, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 42)
+                plan_path.write_text(json.dumps({**plan, "synthetic_evidence": None}))
+                desc["feature_plan_sha256"] = release.sha(plan_path)
+                with self.assertRaisesRegex(RuntimeError, "Invalid synthetic feature evidence path"):
+                    release.require_feature_plan(cfg, desc, candidate_sha,
                                                  {"revision": previous}, candidate, 42)
                 plan_path.write_text(json.dumps(plan))
                 desc["feature_plan_sha256"] = release.sha(plan_path)
                 evidence["checks"]["browser_isolated"] = False
                 evidence_path.write_text(json.dumps(evidence))
                 with self.assertRaisesRegex(RuntimeError, "evidence changed"):
-                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                    release.require_feature_plan(cfg, desc, candidate_sha,
                                                  {"revision": previous}, candidate, 42)
 
     def test_reviewed_postflight_requires_exact_non_sensitive_verdict(self):
