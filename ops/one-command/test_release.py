@@ -50,10 +50,10 @@ class ReleaseTests(unittest.TestCase):
                     "images": {s: {"id": s + "-id"} for s in release.SERVICES}}
         desc = {k: "/private/" + k for k in ("python", "bundle", "toolchain", "approval", "inventory",
                                                 "scope", "review_report", "readiness_report", "repository",
-                                                "external_review", "external_report")}
+                                                "external_review", "external_report", "verifier")}
         desc.update({k: "1" * 64 for k in ("python_sha256", "launcher_sha256", "bundle_sha256",
                                            "toolchain_sha256", "inventory_sha256", "scope_sha256",
-                                           "external_review_sha256")})
+                                           "external_review_sha256", "verifier_sha256")})
         desc["postgres_service"] = "postgres"
         cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
                "project": "finanse", "env_file": "/private/env"}
@@ -125,7 +125,8 @@ class ReleaseTests(unittest.TestCase):
                          "launcher_sha256": release.sha(launcher), "bundle_sha256": pins, "toolchain_sha256": pins,
                          "inventory_sha256": pins, "scope_sha256": pins, "postgres_service": "postgres",
                          "external_review": str(external_review), "external_review_sha256": release.sha(external_review),
-                         "external_report": str(external_report)})
+                         "external_report": str(external_report), "verifier": str(root / "verifier"),
+                         "verifier_sha256": pins})
             descriptor = root / "descriptor"; descriptor.write_text(json.dumps(desc)); descriptor.chmod(0o600)
             cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
                    "project": "finanse", "env_file": "/private/env"}
@@ -163,6 +164,29 @@ class ReleaseTests(unittest.TestCase):
                     release.release(cfg, candidate_sha, Path(tmp), (Path("/descriptor"), "1" * 64))
                 docker.assert_not_called()
                 production.assert_not_called()
+
+    def test_image_verification_requires_rendered_users_image_ids_and_cleanup(self):
+        candidate = {"revision": "a" * 40, "images": {
+            s: {"id": s + "-id", "tag": s + ":tag"} for s in release.SERVICES}}
+        rendered = {"services": {s: {"user": "10001:10002"} for s in ("backend", "worker")}}
+        desc = {"verifier": "/verifier", "python": "/python", "verifier_sha256": "1" * 64,
+                "python_sha256": "1" * 64}
+        report = {"passed": True, "revision": candidate["revision"], "services": {
+            s: {"image_id": s + "-id", "uid": 10001, "gid": 10002,
+                "module": "app.main" if s == "backend" else "app.worker", "cleanup": {"absent": True}}
+            for s in ("backend", "worker")}}
+        with (TemporaryDirectory() as tmp,
+              patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+              patch.object(release, "sha", return_value="1" * 64),
+              patch.object(release, "run", return_value=json.dumps(report).encode())):
+            release.verify_reviewed_images(desc, candidate, rendered, Path(tmp))
+            report["services"]["worker"]["cleanup"]["absent"] = False
+            with (patch.object(release, "run", return_value=json.dumps(report).encode()),
+                  self.assertRaisesRegex(RuntimeError, "cleanup mismatch")):
+                release.verify_reviewed_images(desc, candidate, rendered, Path(tmp))
+            rendered["services"]["worker"]["user"] = "0:0"
+            with self.assertRaisesRegex(RuntimeError, "numeric and non-root"):
+                release.verify_reviewed_images(desc, candidate, rendered, Path(tmp))
 
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
         with TemporaryDirectory() as tmp:

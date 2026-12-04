@@ -15,13 +15,19 @@ Deskryptor zawiera dokładnie pola `python`, `python_sha256`, `bundle`,
 `launcher_sha256`, `bundle_sha256`, `toolchain`, `toolchain_sha256`,
 `approval`, `inventory`, `inventory_sha256`, `scope`, `scope_sha256`,
 `review_report`, `readiness_report`, `repository`, `postgres_service`,
-`external_review`, `external_review_sha256` i `external_report`. Ścieżki są
+`external_review`, `external_review_sha256`, `external_report`, `verifier`
+i `verifier_sha256`. Ścieżki są
 bezwzględne; pliki uruchamialne i deskryptor muszą mieć zaufanego właściciela
 i uprawnienia. Launcher sprawdza pin pakietu, toolchainu, spisu, dowodu zakresu,
 readiness oraz rzeczywisty receipt akceptacji. Kontroler przekazuje bieżący
 override jako ostatni Compose i weryfikuje schemat, rewizje, obrazy wszystkich
 usług oraz piny raportu. Wynik inny niż `app_only` albo oczekująca migracja
 blokują przełączenie.
+
+Po wyrenderowaniu docelowego Compose kontroler uruchamia osobno zaakceptowany,
+przypięty verifier obrazów z rzeczywistymi numerycznymi UID:GID backendu i workera.
+Sprawdza wynik i ID obrazów, użytkowników oraz usunięcie kontenerów próbnych.
+Brak takiego dowodu zatrzymuje wydanie przed kopią i przełączeniem.
 
 `external_review` jest niezależnie zaakceptowanym prywatnym JSON 0600 o polach
 `version` (1), `candidate` (pełny SHA), `inventory_sha256`, `image_ids`

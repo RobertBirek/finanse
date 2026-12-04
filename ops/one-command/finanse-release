@@ -72,10 +72,11 @@ def read_preflight_descriptor(descriptor_path, descriptor_sha256):
     keys = {"python", "python_sha256", "bundle", "launcher_sha256", "bundle_sha256",
             "toolchain", "toolchain_sha256", "approval", "inventory", "inventory_sha256",
             "scope", "scope_sha256", "review_report", "readiness_report", "repository",
-            "postgres_service", "external_review", "external_review_sha256", "external_report"}
+            "postgres_service", "external_review", "external_review_sha256", "external_report",
+            "verifier", "verifier_sha256"}
     require(isinstance(desc, dict) and set(desc) == keys, "Invalid preflight descriptor")
     for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
-                "inventory_sha256", "scope_sha256", "external_review_sha256"):
+                "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256"):
         require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
                 "Invalid preflight pin")
     return desc
@@ -132,6 +133,35 @@ def require_external_review(desc, revision, candidate):
             "External review mismatch")
     report = private_file(desc["external_report"])
     require(sha(report) == review["report_sha256"], "External review report changed")
+
+
+def verify_reviewed_images(desc, candidate, rendered, destination):
+    verifier = trusted(desc["verifier"])
+    python = trusted(desc["python"])
+    require(sha(verifier) == desc["verifier_sha256"] and sha(python) == desc["python_sha256"],
+            "Image verifier or runtime changed")
+    users = {s: rendered["services"][s].get("user") for s in ("backend", "worker")}
+    require(all(isinstance(user, str) and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", user)
+                for user in users.values()), "Rendered service user must be numeric and non-root")
+    save(destination / "release.json", {"revision": candidate["revision"],
+         **{s: candidate["images"][s]["tag"] for s in ("backend", "worker")}})
+    output = run(str(python), "-I", "-B", str(verifier), "--release", str(destination),
+                 "--backend-user", users["backend"], "--worker-user", users["worker"],
+                 timeout=300, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    require(len(output) <= 1_000_000, "Image verification report too large")
+    report = json.loads(output)
+    require(report.get("passed") is True and report.get("revision") == candidate["revision"]
+            and all(report.get("services", {}).get(s, {}).get("image_id") == candidate["images"][s]["id"]
+                    for s in ("backend", "worker")), "Image verification mismatch")
+    for service in ("backend", "worker"):
+        result = report["services"][service]
+        uid, gid = map(int, users[service].split(":"))
+        require(result.get("uid") == uid and result.get("gid") == gid
+                and result.get("module") == ("app.main" if service == "backend" else "app.worker")
+                and result.get("cleanup", {}).get("absent") is True,
+                "Image verification user or cleanup mismatch")
+    save(destination / "image-verification.json", report)
+    return report
 
 
 def save(path, value):
@@ -485,6 +515,9 @@ def release(cfg, revision, directory, preflight=None):
         before = json.loads(compose(cfg, undo, "config", "--format", "json"))
         after = json.loads(compose(cfg, next_override, "config", "--format", "json"))
         compare_compose(before, after, candidate)
+        if preflight:
+            descriptor = read_preflight_descriptor(*preflight)
+            verify_reviewed_images(descriptor, candidate, after, destination)
         backup = json.loads(run(cfg["backup_restore"], revision, baseline["schema"], str(destination), timeout=720))
         require(DIGEST.fullmatch(backup["snapshot"]) and backup["snapshot"] == backup["restored_snapshot"]
                 and backup["schema"] == baseline["schema"] and backup["ledger_ok"] is True
@@ -535,6 +568,7 @@ def release(cfg, revision, directory, preflight=None):
             if preflight_report is not None:
                 meta["locked_preflight_sha256"] = sha(destination / "locked-preflight.json")
                 meta["preflight_descriptor_sha256"] = preflight[1]
+                meta["image_verification_sha256"] = sha(destination / "image-verification.json")
             next_live = live_metadata.parent / f".active-release-{revision}.json"
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)
