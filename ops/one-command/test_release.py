@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -188,6 +189,39 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "numeric and non-root"):
                 release.verify_reviewed_images(desc, candidate, rendered, Path(tmp))
 
+    def test_failed_image_verification_stops_before_backup_and_switch(self):
+        candidate_sha, previous = "a" * 40, "b" * 40
+        candidate = {"revision": candidate_sha, "schema": "schema1",
+                     "images": {s: {"id": s} for s in release.SERVICES}}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp); lock_path = root / "deploy.lock"; lock_path.touch()
+            override = root / "old.yaml"; override.write_text("old")
+            baseline = {"revision": previous, "schema": "schema1", "override": str(override),
+                        "images": candidate["images"]}
+            cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token",
+                   "env_file": "/private/env", "backup_restore": "/backup"}
+            with ExitStack() as stack:
+                for ctx in (patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+                  patch.object(release, "read", return_value=baseline),
+                  patch.object(release, "assert_scope", return_value=True),
+                  patch.object(release, "artifact", return_value=(candidate, Path("/archive"), 1)),
+                  patch.object(release, "verify_archive"),
+                  patch.object(release, "read_preflight_descriptor", return_value={}),
+                  patch.object(release, "require_external_review"),
+                  patch.object(release, "run_locked_preflight", return_value={}),
+                  patch.object(release, "production_matches"), patch.object(release, "schema", return_value="schema1"),
+                  patch.object(release, "check_backup_runtime"), patch.object(release, "docker"),
+                  patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
+                  patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
+                  patch.object(release, "verify_reviewed_images", side_effect=RuntimeError("bad probe")),
+                  patch("builtins.input", return_value=candidate_sha), patch("builtins.print")):
+                    stack.enter_context(ctx)
+                run = stack.enter_context(patch.object(release, "run"))
+                switch = stack.enter_context(patch.object(release, "switch"))
+                with self.assertRaisesRegex(RuntimeError, "bad probe"):
+                    release.release(cfg, candidate_sha, root, (Path("/descriptor"), "1" * 64))
+                run.assert_not_called()
+                switch.assert_not_called()
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
