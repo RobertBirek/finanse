@@ -47,6 +47,93 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
+def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchain_sha256, scope_sha256):
+    """Reject a preflight that does not bind the exact approved release baseline."""
+    require(isinstance(report, dict) and report.get("report_version") == 2,
+            "Invalid release preflight report")
+    require(report.get("candidate") == revision and report.get("action") == "app_only"
+            and report.get("reason_codes") == [] and report.get("pending_migrations") == []
+            and report.get("schema_from") == baseline["schema"]
+            and report.get("schema_to") == baseline["schema"], "Release preflight blocked")
+    require(report.get("checker_bundle_sha256") == bundle_sha256
+            and report.get("toolchain_sha256") == toolchain_sha256
+            and report.get("review_scope_sha256") == scope_sha256,
+            "Release preflight pin mismatch")
+    require(report.get("service_revisions") == {s: baseline["revision"] for s in SERVICES}
+            and report.get("image_ids") == {s: baseline["images"][s]["id"] for s in SERVICES},
+            "Release preflight baseline mismatch")
+
+
+def read_preflight_descriptor(descriptor_path, descriptor_sha256):
+    require(DIGEST.fullmatch(descriptor_sha256) is not None, "Invalid preflight descriptor pin")
+    path = private_file(descriptor_path)
+    require(sha(path) == descriptor_sha256, "Preflight descriptor changed")
+    desc = read(path)
+    keys = {"python", "python_sha256", "bundle", "launcher_sha256", "bundle_sha256",
+            "toolchain", "toolchain_sha256", "approval", "inventory", "inventory_sha256",
+            "scope", "scope_sha256", "review_report", "readiness_report", "repository",
+            "postgres_service", "external_review", "external_review_sha256", "external_report"}
+    require(isinstance(desc, dict) and set(desc) == keys, "Invalid preflight descriptor")
+    for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
+                "inventory_sha256", "scope_sha256", "external_review_sha256"):
+        require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
+                "Invalid preflight pin")
+    return desc
+
+
+def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256):
+    """Run the separately approved launcher while the caller owns the deploy lock."""
+    desc = read_preflight_descriptor(descriptor_path, descriptor_sha256)
+    require_external_review(desc, revision, candidate)
+    python = trusted(desc["python"])
+    launcher = trusted(Path(desc["bundle"]) / "preflight_launcher.py")
+    require(sha(python) == desc["python_sha256"] and sha(launcher) == desc["launcher_sha256"],
+            "Preflight launcher or runtime changed")
+    require(len(cfg["compose"]) >= 2, "Incomplete Compose configuration")
+    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as scratch:
+        args = [str(python), "-I", "-S", "-B", str(launcher),
+                "--bundle", desc["bundle"], "--bundle-sha256", desc["bundle_sha256"],
+                "--toolchain", desc["toolchain"], "--toolchain-sha256", desc["toolchain_sha256"],
+                "--approval", desc["approval"], "--check", "--repository", desc["repository"],
+                "--candidate", revision, "--active-release", cfg["active_release"],
+                "--approved-inventory", desc["inventory"], "--inventory-sha256", desc["inventory_sha256"],
+                "--project", cfg["project"], "--env-file", cfg["env_file"]]
+        for path in [*cfg["compose"], baseline["override"]]:
+            args.extend(("--compose-file", path))
+        args.extend(("--postgres-service", desc["postgres_service"], "--scratch-directory", scratch,
+                     "--review-scope", desc["scope"], "--review-scope-sha256", desc["scope_sha256"],
+                     "--review-report", desc["review_report"], "--isolated-compose",
+                     "--readiness-report", desc["readiness_report"]))
+        output = run(*args, timeout=180, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    require(len(output) <= 1_000_000, "Preflight report too large")
+    try:
+        report = json.loads(output)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RuntimeError("Invalid release preflight report") from error
+    require_locked_preflight(report, revision, baseline, desc["bundle_sha256"],
+                             desc["toolchain_sha256"], desc["scope_sha256"])
+    return report
+
+
+def require_external_review(desc, revision, candidate):
+    """Bind independent external configuration review to the actual images."""
+    path = private_file(desc["external_review"])
+    require(sha(path) == desc["external_review_sha256"], "External review changed")
+    review = read(path)
+    require(isinstance(review, dict) and set(review) == {
+        "version", "candidate", "inventory_sha256", "image_ids", "result", "report_sha256"
+    }, "Invalid external review")
+    require(review["version"] == 1 and review["candidate"] == revision
+            and review["inventory_sha256"] == desc["inventory_sha256"]
+            and review["image_ids"] == {s: candidate["images"][s]["id"] for s in SERVICES}
+            and review["result"] == "accepted_no_open_critical_or_important"
+            and isinstance(review["report_sha256"], str)
+            and DIGEST.fullmatch(review["report_sha256"]) is not None,
+            "External review mismatch")
+    report = private_file(desc["external_report"])
+    require(sha(report) == review["report_sha256"], "External review report changed")
+
+
 def save(path, value):
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".release-")
     with os.fdopen(fd, "w") as stream:
@@ -63,6 +150,13 @@ def trusted(path, mode_mask=0o022):
     for item in (p, *p.parents):
         stat = item.stat()
         require(stat.st_uid == 0 and not stat.st_mode & mode_mask, f"Untrusted owner or mode: {item}")
+    return p
+
+
+def private_file(path):
+    p = trusted(path)
+    require(p.stat().st_mode & 0o777 == 0o600 and p.parent.stat().st_mode & 0o777 == 0o700,
+            "Private evidence requires file 0600 and parent directory 0700")
     return p
 
 
@@ -111,7 +205,7 @@ def application_scope(paths):
     return changes
 
 
-def assert_scope(config, revision, previous):
+def assert_scope(config, revision, previous, reviewed_preflight=False):
     git = ("/usr/bin/git", "-C", config["repository"])
     run(*git, "fetch", "--no-tags", config["remote"], "refs/heads/main", timeout=90)
     run(*git, "merge-base", "--is-ancestor", revision, "FETCH_HEAD")
@@ -126,7 +220,8 @@ def assert_scope(config, revision, previous):
         run(*git, "diff", "--quiet", previous, base, "--", "backend/app", "backend/migrations",
             "frontend/src", "frontend/public")
     paths = run(*git, "diff", "--no-renames", "--name-only", "-z", base, revision).decode().split("\0")[:-1]
-    return application_scope(paths)
+    # This path still requires the pinned V2 check to pass under the lock.
+    return bool(paths) if reviewed_preflight else application_scope(paths)
 
 
 def verify_archive(archive, manifest):
@@ -141,7 +236,8 @@ def verify_archive(archive, manifest):
             if member.name == "manifest.json":
                 require(found is None and member.isfile() and member.size < 128_000, "Bad image archive manifest")
                 stream = bundle.extractfile(member)
-                require(stream is not None, "Missing image archive manifest data")
+                if stream is None:
+                    raise RuntimeError("Missing image archive manifest data")
                 tar_manifest = json.load(stream)
                 found = [tag for image in tar_manifest for tag in (image.get("RepoTags") or [])]
         require(sorted(found or []) == sorted(image["tag"] for image in manifest.values()),
@@ -257,7 +353,8 @@ def smoke(cfg, expected, stable_data=None):
     require(code == b"401", "Anonymous finance request not rejected")
     index = run("/usr/bin/curl", "-fsS", "--max-time", "10", url + "/")
     match = re.search(rb'src="(/assets/[^"]+\.js)"', index)
-    require(match is not None, "No built frontend asset")
+    if match is None:
+        raise RuntimeError("No built frontend asset")
     actual_path = match[1].decode()
     frontend = docker("exec", names["frontend"], "cat", "/usr/share/nginx/html" + actual_path)
     require(run("/usr/bin/curl", "-fsS", "--max-time", "10", url + actual_path) == frontend,
@@ -343,7 +440,7 @@ def check_backup_runtime(directory):
             "Backup runtime is not the root of its own Git checkout")
 
 
-def release(cfg, revision, directory):
+def release(cfg, revision, directory, preflight=None):
     state = Path(cfg["state"])
     active = state / "active.json"
     baseline = read(trusted(active))
@@ -351,14 +448,18 @@ def release(cfg, revision, directory):
     if revision == previous:
         print("Wersja już działa na produkcji.")
         return
-    if not assert_scope(cfg, revision, previous):
+    if not assert_scope(cfg, revision, previous, reviewed_preflight=preflight is not None):
         print("Brak zmian aplikacji. Wdrożenie pominięte.")
         return
     candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
     verify_archive(archive, candidate["images"])
     require(candidate["schema"] == baseline["schema"], "Manual release required for schema change")
+    if preflight:
+        descriptor = read_preflight_descriptor(*preflight)
+        require_external_review(descriptor, revision, candidate)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
-                      "rollback": previous, "scope": "backend, worker, frontend; no migrations"},
+                      "rollback": previous, "scope": "backend, worker, frontend; no migrations",
+                      "preflight_descriptor_sha256": preflight[1] if preflight else None},
                      indent=2), flush=True)
     require(input("Wpisz pełny SHA, aby zatwierdzić wydanie: ").strip() == revision,
             "Release not approved")
@@ -368,6 +469,7 @@ def release(cfg, revision, directory):
     with Path(cfg["lock"]).open("r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(read(active) == baseline, "Release baseline changed")
+        preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
@@ -376,6 +478,8 @@ def release(cfg, revision, directory):
         images(baseline["images"])
         undo = Path(baseline["override"])
         destination = Path(tempfile.mkdtemp(dir=state, prefix=revision + "-"))
+        if preflight_report is not None:
+            save(destination / "locked-preflight.json", preflight_report)
         next_override = destination / "compose.release.yaml"
         next_override.write_text(app_override(undo.read_text(), previous, candidate))
         before = json.loads(compose(cfg, undo, "config", "--format", "json"))
@@ -428,6 +532,9 @@ def release(cfg, revision, directory):
                 "rollback_contract": {"revision": previous, "schema": baseline["schema"], "override": str(undo)},
                 "updated_at_utc": updated["verified"],
             }
+            if preflight_report is not None:
+                meta["locked_preflight_sha256"] = sha(destination / "locked-preflight.json")
+                meta["preflight_descriptor_sha256"] = preflight[1]
             next_live = live_metadata.parent / f".active-release-{revision}.json"
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)
@@ -447,15 +554,20 @@ def main():
     parser.add_argument("sha", nargs="?")
     parser.add_argument("--config", type=Path, default=Path("/etc/finanse-release/config.json"))
     parser.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
+    parser.add_argument("--preflight-descriptor", type=Path, help="Approved private V2 preflight descriptor")
+    parser.add_argument("--preflight-descriptor-sha256", help="Approved SHA-256 of exact descriptor bytes")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     require(os.geteuid() == 0, "Use root")
     if args.check_backup:
-        require(args.sha is None, "--check-backup does not take a commit SHA")
+        require(args.sha is None and args.preflight_descriptor is None and args.preflight_descriptor_sha256 is None,
+                "--check-backup does not take a commit SHA or preflight descriptor")
     else:
         require(args.sha is not None and SHA.fullmatch(args.sha), "Use a full lowercase commit SHA")
+    require((args.preflight_descriptor is None) == (args.preflight_descriptor_sha256 is None),
+            "Preflight descriptor and SHA-256 must be supplied together")
     cfg = read(trusted(args.config, 0o022))
     backup = trusted(cfg["backup_restore"])
     trusted(backup.parent / "backup-bin/restic")
@@ -465,7 +577,9 @@ def main():
         print("Backup runtime preflight passed.")
         return
     with tempfile.TemporaryDirectory(prefix="finanse-package-") as tmp:
-        release(cfg, args.sha, Path(tmp))
+        preflight = ((args.preflight_descriptor, args.preflight_descriptor_sha256)
+                     if args.preflight_descriptor is not None else None)
+        release(cfg, args.sha, Path(tmp), preflight)
 
 
 if __name__ == "__main__":

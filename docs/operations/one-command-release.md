@@ -1,5 +1,40 @@
 # Jedno polecenie wydania aplikacji
 
+## Wydanie z osobno przejrzanym zakresem V2
+
+Dla zakresu wymagającego `/deploy` nie wystarcza domyślna klasyfikacja
+kontrolera. Opcja `--preflight-descriptor <plik> --preflight-descriptor-sha256
+<SHA256>` włącza ponowny V2 pod blokadą wdrożenia, przed załadowaniem obrazów,
+kopią lub przełączeniem. Deskryptor jest prywatnym plikiem JSON root 0600
+w katalogach root niedostępnych dla innych. Jego dokładny hash i wszystkie
+wejścia wymagają osobnego przeglądu i akceptacji. Pominięcie jednej z dwóch
+opcji blokuje wydanie. Bez tych opcji obowiązuje dotychczasowa, węższa
+klasyfikacja zwykłych wydań.
+
+Deskryptor zawiera dokładnie pola `python`, `python_sha256`, `bundle`,
+`launcher_sha256`, `bundle_sha256`, `toolchain`, `toolchain_sha256`,
+`approval`, `inventory`, `inventory_sha256`, `scope`, `scope_sha256`,
+`review_report`, `readiness_report`, `repository`, `postgres_service`,
+`external_review`, `external_review_sha256` i `external_report`. Ścieżki są
+bezwzględne; pliki uruchamialne i deskryptor muszą mieć zaufanego właściciela
+i uprawnienia. Launcher sprawdza pin pakietu, toolchainu, spisu, dowodu zakresu,
+readiness oraz rzeczywisty receipt akceptacji. Kontroler przekazuje bieżący
+override jako ostatni Compose i weryfikuje schemat, rewizje, obrazy wszystkich
+usług oraz piny raportu. Wynik inny niż `app_only` albo oczekująca migracja
+blokują przełączenie.
+
+`external_review` jest niezależnie zaakceptowanym prywatnym JSON 0600 o polach
+`version` (1), `candidate` (pełny SHA), `inventory_sha256`, `image_ids`
+(backend, worker, frontend), `result` (`accepted_no_open_critical_or_important`)
+i `report_sha256`. Ostatnie pole przypina dokładne bajty `external_report`,
+który opisuje osobny przegląd konfiguracji, w tym sieci i ingressu. Nie twórz
+rekordu akceptacji bez rzeczywistego niezależnego przeglądu. V2 nie sprawdza
+konfiguracji zewnętrznej i zielony wynik nie oznacza gotowości produkcyjnej.
+Właściwe zgody na narzędzia, odczyt, obrazy i wydanie oraz pozostałe bramki
+kopii, próby odtworzenia i rollbacku nadal obowiązują. Zmiana kandydata lub
+wejść unieważnia odpowiednie dowody. Zapisany raport z preflightu jest wiązany
+z metadanymi dopiero po zaliczonym wydaniu.
+
 Po zaliczonym pushu do `main` uruchom `finanse-release <pełny SHA>` na VPS.
 Wpisanie pełnego SHA zatwierdza wyświetlone obrazy i powrót do poprzedniego wydania.
 Polecenie zapisuje dowody prywatnie. Komunikat STOP oznacza, że wydanie wymaga

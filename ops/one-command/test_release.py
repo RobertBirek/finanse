@@ -1,9 +1,11 @@
 """Test the fail-closed decisions without a production daemon."""
+import fcntl
 import importlib.machinery
 import importlib.util
 import io
 import json
 import subprocess
+import sys
 import tarfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,150 @@ loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_locked_preflight_binds_candidate_schema_pins_and_all_live_services(self):
+        candidate, previous = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "schema1", "images": {
+            s: {"id": "sha256:" + str(i) * 64} for i, s in enumerate(release.SERVICES, 1)}}
+        report = {"report_version": 2, "candidate": candidate, "action": "app_only",
+                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "schema_to": "schema1", "checker_bundle_sha256": "bundle",
+                  "toolchain_sha256": "toolchain", "review_scope_sha256": "scope",
+                  "service_revisions": {s: previous for s in release.SERVICES},
+                  "image_ids": {s: baseline["images"][s]["id"] for s in release.SERVICES}}
+        release.require_locked_preflight(report, candidate, baseline, "bundle", "toolchain", "scope")
+        for field, value in (("candidate", previous), ("action", "blocked"),
+                             ("pending_migrations", ["migration"]), ("schema_to", "schema2"),
+                             ("checker_bundle_sha256", "other"), ("toolchain_sha256", "other"),
+                             ("review_scope_sha256", None), ("reason_codes", ["drift"])):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                release.require_locked_preflight({**report, field: value}, candidate, baseline,
+                                                 "bundle", "toolchain", "scope")
+        for field in ("service_revisions", "image_ids"):
+            changed = dict(report[field]); changed["worker"] = "unexpected"
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "baseline mismatch"):
+                release.require_locked_preflight({**report, field: changed}, candidate, baseline,
+                                                 "bundle", "toolchain", "scope")
+
+    def test_locked_preflight_runs_pinned_launcher_with_clean_environment_and_checks_output(self):
+        candidate, previous = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "schema1", "override": "/release.yaml",
+                    "images": {s: {"id": s + "-id"} for s in release.SERVICES}}
+        desc = {k: "/private/" + k for k in ("python", "bundle", "toolchain", "approval", "inventory",
+                                                "scope", "review_report", "readiness_report", "repository",
+                                                "external_review", "external_report")}
+        desc.update({k: "1" * 64 for k in ("python_sha256", "launcher_sha256", "bundle_sha256",
+                                           "toolchain_sha256", "inventory_sha256", "scope_sha256",
+                                           "external_review_sha256")})
+        desc["postgres_service"] = "postgres"
+        cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
+               "project": "finanse", "env_file": "/private/env"}
+        report = {"report_version": 2, "candidate": candidate, "action": "app_only",
+                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "schema_to": "schema1", "checker_bundle_sha256": "1" * 64,
+                  "toolchain_sha256": "1" * 64, "review_scope_sha256": "1" * 64,
+                  "service_revisions": {s: previous for s in release.SERVICES},
+                  "image_ids": {s: s + "-id" for s in release.SERVICES}}
+        with (patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+              patch.object(release, "private_file", side_effect=lambda p: Path(p)),
+              patch.object(release, "sha", return_value="1" * 64),
+              patch.object(release, "read", return_value=desc),
+              patch.object(release, "require_external_review"),
+              patch.object(release, "run", return_value=json.dumps(report).encode()) as run):
+            self.assertEqual(release.run_locked_preflight(cfg, candidate, baseline, {}, "/descriptor", "1" * 64), report)
+            args, kwargs = run.call_args
+            self.assertEqual(args[:5], (desc["python"], "-I", "-S", "-B", desc["bundle"] + "/preflight_launcher.py"))
+            self.assertEqual(kwargs["env"], {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+            self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == "--compose-file"],
+                             ["/base.yaml", "/prod.yaml", "/release.yaml"])
+            run.return_value = b'{"action":"blocked"}'
+            with self.assertRaises(RuntimeError):
+                release.run_locked_preflight(cfg, candidate, baseline, {}, "/descriptor", "1" * 64)
+
+    def test_external_review_binds_candidate_inventory_images_and_report(self):
+        candidate = {"images": {s: {"id": s + "-id"} for s in release.SERVICES}}
+        desc = {"external_review": "/review", "external_review_sha256": "1" * 64,
+                "external_report": "/report", "inventory_sha256": "2" * 64}
+        review = {"version": 1, "candidate": "a" * 40, "inventory_sha256": "2" * 64,
+                  "image_ids": {s: s + "-id" for s in release.SERVICES},
+                  "result": "accepted_no_open_critical_or_important", "report_sha256": "1" * 64}
+        with (patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+              patch.object(release, "private_file", side_effect=lambda p: Path(p)),
+              patch.object(release, "sha", return_value="1" * 64),
+              patch.object(release, "read", return_value=review)):
+            release.require_external_review(desc, "a" * 40, candidate)
+            review["image_ids"]["worker"] = "different"
+            with self.assertRaisesRegex(RuntimeError, "External review mismatch"):
+                release.require_external_review(desc, "a" * 40, candidate)
+
+    @unittest.skipUnless(__import__("os").geteuid() == 0, "trusted production paths require root")
+    def test_locked_preflight_executes_a_pinned_fake_launcher(self):
+        candidate_sha, previous = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "schema1", "override": "/release.yaml",
+                    "images": {s: {"id": s + "-id"} for s in release.SERVICES}}
+        candidate = {"images": {s: {"id": s + "-new"} for s in release.SERVICES}}
+        pins = "1" * 64
+        report = {"report_version": 2, "candidate": candidate_sha, "action": "app_only",
+                  "reason_codes": [], "pending_migrations": [], "schema_from": "schema1",
+                  "schema_to": "schema1", "checker_bundle_sha256": pins, "toolchain_sha256": pins,
+                  "review_scope_sha256": pins, "service_revisions": {s: previous for s in release.SERVICES},
+                  "image_ids": {s: s + "-id" for s in release.SERVICES}}
+        with TemporaryDirectory(dir="/root") as tmp:
+            root = Path(tmp); bundle = root / "bundle"; bundle.mkdir(mode=0o700)
+            launcher = bundle / "preflight_launcher.py"
+            launcher.write_text("import json\nprint(" + repr(json.dumps(report)) + ")\n")
+            launcher.chmod(0o600)
+            external_report = root / "external-report"; external_report.write_text("reviewed")
+            external_report.chmod(0o600)
+            review = {"version": 1, "candidate": candidate_sha, "inventory_sha256": pins,
+                      "image_ids": {s: s + "-new" for s in release.SERVICES},
+                      "result": "accepted_no_open_critical_or_important", "report_sha256": release.sha(external_report)}
+            external_review = root / "external-review"; external_review.write_text(json.dumps(review)); external_review.chmod(0o600)
+            python = Path(sys.executable).resolve()
+            desc = {k: str(root / k) for k in ("toolchain", "approval", "inventory", "scope", "review_report",
+                                                "readiness_report", "repository")}
+            desc.update({"python": str(python), "python_sha256": release.sha(python), "bundle": str(bundle),
+                         "launcher_sha256": release.sha(launcher), "bundle_sha256": pins, "toolchain_sha256": pins,
+                         "inventory_sha256": pins, "scope_sha256": pins, "postgres_service": "postgres",
+                         "external_review": str(external_review), "external_review_sha256": release.sha(external_review),
+                         "external_report": str(external_report)})
+            descriptor = root / "descriptor"; descriptor.write_text(json.dumps(desc)); descriptor.chmod(0o600)
+            cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
+                   "project": "finanse", "env_file": "/private/env"}
+            self.assertEqual(release.run_locked_preflight(cfg, candidate_sha, baseline, candidate,
+                                                          descriptor, release.sha(descriptor)), report)
+            launcher.write_text("print('tampered')\n")
+            with self.assertRaisesRegex(RuntimeError, "launcher or runtime changed"):
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor, release.sha(descriptor))
+
+    def test_preflight_failure_under_lock_prevents_any_docker_mutation(self):
+        candidate_sha, previous = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "schema1"}
+        candidate = {"schema": "schema1", "images": {s: {"id": s} for s in release.SERVICES}}
+        with TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "deploy.lock"
+            lock_path.touch()
+            cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token"}
+            def blocked_under_lock(*args):
+                with lock_path.open("r+") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                raise RuntimeError("blocked preflight")
+            with (patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+                  patch.object(release, "read", return_value=baseline),
+                  patch.object(release, "assert_scope", return_value=True),
+                  patch.object(release, "artifact", return_value=(candidate, Path("/archive"), 1)),
+                  patch.object(release, "verify_archive"),
+                  patch.object(release, "read_preflight_descriptor", return_value={}),
+                  patch.object(release, "require_external_review"),
+                  patch.object(release, "run_locked_preflight", side_effect=blocked_under_lock),
+                  patch.object(release, "docker") as docker,
+                  patch.object(release, "production_matches") as production,
+                  patch("builtins.input", return_value=candidate_sha),
+                  patch("builtins.print")):
+                with self.assertRaisesRegex(RuntimeError, "blocked preflight"):
+                    release.release(cfg, candidate_sha, Path(tmp), (Path("/descriptor"), "1" * 64))
+                docker.assert_not_called()
+                production.assert_not_called()
+
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -97,9 +243,9 @@ class ReleaseTests(unittest.TestCase):
             release.wait_backend_worker({"containers": names}, expected)
         rows[0]["Image"] = "unexpected"
         with (patch.object(release, "inspect", return_value=rows),
-              patch.object(release.time, "monotonic", side_effect=[0, 100])):
-            with self.assertRaisesRegex(RuntimeError, "backend is not ready"):
-                release.wait_backend_worker({"containers": names}, expected)
+              patch.object(release.time, "monotonic", side_effect=[0, 100]),
+              self.assertRaisesRegex(RuntimeError, "backend is not ready")):
+            release.wait_backend_worker({"containers": names}, expected)
 
     def test_failed_backend_or_worker_readiness_does_not_switch_frontend(self):
         expected = {name: {"id": name} for name in release.SERVICES}
