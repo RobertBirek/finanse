@@ -173,7 +173,7 @@ class ReleaseTests(unittest.TestCase):
         desc = {"verifier": "/verifier", "python": "/python", "verifier_sha256": "1" * 64,
                 "python_sha256": "1" * 64}
         report = {"passed": True, "revision": candidate["revision"], "services": {
-            s: {"image_id": s + "-id", "uid": 10001, "gid": 10002,
+            s: {"image_id": s + "-id", "image_tag": s + ":tag", "uid": 10001, "gid": 10002, "files_read": 1,
                 "module": "app.main" if s == "backend" else "app.worker", "cleanup": {"absent": True}}
             for s in ("backend", "worker")}}
         with (TemporaryDirectory() as tmp,

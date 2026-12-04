@@ -158,8 +158,10 @@ def verify_reviewed_images(desc, candidate, rendered, destination):
         uid, gid = map(int, users[service].split(":"))
         require(result.get("uid") == uid and result.get("gid") == gid
                 and result.get("module") == ("app.main" if service == "backend" else "app.worker")
+                and result.get("image_tag") == candidate["images"][service]["tag"]
+                and type(result.get("files_read")) is int and result["files_read"] > 0
                 and result.get("cleanup", {}).get("absent") is True,
-                "Image verification user or cleanup mismatch")
+                "Image verification details or cleanup mismatch")
     save(destination / "image-verification.json", report)
     return report
 
