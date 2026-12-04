@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import tarfile
@@ -80,10 +81,12 @@ def read_preflight_descriptor(descriptor_path, descriptor_sha256):
             "toolchain", "toolchain_sha256", "approval", "inventory", "inventory_sha256",
             "scope", "scope_sha256", "review_report", "readiness_report", "repository",
             "postgres_service", "external_review", "external_review_sha256", "external_report",
-            "verifier", "verifier_sha256"}
+            "verifier", "verifier_sha256", "feature_plan", "feature_plan_sha256",
+            "postflight_tool", "postflight_tool_sha256"}
     require(isinstance(desc, dict) and set(desc) == keys, "Invalid preflight descriptor")
     for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
-                "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256"):
+                "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256",
+                "feature_plan_sha256", "postflight_tool_sha256"):
         require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
                 "Invalid preflight pin")
     return desc
@@ -140,6 +143,137 @@ def require_external_review(desc, revision, candidate):
             "External review mismatch")
     report = private_file(desc["external_report"])
     require(sha(report) == review["report_sha256"], "External review report changed")
+
+
+def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
+    """Bind a reviewed feature plan and synthetic evidence to exact release bytes."""
+    path = private_file(desc["feature_plan"])
+    require(sha(path) == desc["feature_plan_sha256"], "Feature plan changed")
+    plan = read(path)
+    fields = {"version", "candidate", "image_ids", "ci_run", "changed_paths", "scope", "account_email",
+              "caddy_id", "ingress_network_id", "browser_image_id", "synthetic_evidence",
+              "synthetic_evidence_sha256", "browser_security", "openssl_sha256", "docker_sha256",
+              "ca_bundle_sha256", "review_result"}
+    require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
+            and plan["version"] == 1, "Invalid feature plan")
+    image_ids = {s: candidate["images"][s]["id"] for s in SERVICES}
+    require(plan["candidate"] == revision and plan["image_ids"] == image_ids and plan["ci_run"] == ci
+            and plan["scope"] == "reports_ingress_v1"
+            and plan["browser_security"] == "container_only_network_none_chromium_sandbox_disabled"
+            and plan["review_result"] == "accepted_no_open_critical_or_important", "Feature plan mismatch")
+    require(isinstance(plan["account_email"], str) and len(plan["account_email"]) <= 254
+            and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", plan["account_email"]) is not None,
+            "Invalid feature probe account")
+    require(all(isinstance(plan[k], str) and DIGEST.fullmatch(plan[k]) is not None
+                for k in ("caddy_id", "ingress_network_id", "synthetic_evidence_sha256", "openssl_sha256",
+                          "docker_sha256", "ca_bundle_sha256"))
+            and isinstance(plan["browser_image_id"], str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["browser_image_id"]) is not None,
+            "Invalid feature plan pin")
+    paths = run("/usr/bin/git", "-C", cfg["repository"], "diff", "--no-renames", "--name-only", "-z",
+                baseline["revision"], revision).decode().split("\0")[:-1]
+    require(isinstance(plan["changed_paths"], list) and all(isinstance(p, str) for p in plan["changed_paths"])
+            and plan["changed_paths"] == sorted(set(paths)), "Feature plan source scope mismatch")
+    supported = {"frontend/Dockerfile", "frontend/nginx.conf", "frontend/ingress-watch.sh",
+                 "frontend/src/pages/FinanceReports.tsx"}
+    for changed in paths:
+        if changed.startswith("backend/") and not changed.startswith("backend/tests/"):
+            raise RuntimeError("Unsupported feature scope")
+        if changed == ".dockerignore":
+            raise RuntimeError("Unsupported feature scope")
+        if (changed.startswith("frontend/") and not changed.startswith(("frontend/e2e/", "frontend/release-e2e/"))
+                and re.fullmatch(r"frontend/src/(?:[^/]+/)*[^/]+\.test\.tsx?", changed) is None
+                and changed not in supported):
+            raise RuntimeError("Unsupported feature scope")
+    evidence_path = private_file(plan["synthetic_evidence"])
+    require(sha(evidence_path) == plan["synthetic_evidence_sha256"], "Synthetic feature evidence changed")
+    evidence = read(evidence_path)
+    require(isinstance(evidence, dict) and set(evidence) == {"version", "candidate", "image_ids", "ci_run", "checks"}
+            and type(evidence["version"]) is int and evidence["version"] == 1
+            and evidence["candidate"] == revision and evidence["image_ids"] == image_ids
+            and evidence["ci_run"] == ci and evidence["checks"] == {
+                "reports_browser_rendered": True, "session_revoked": True,
+                "browser_isolated": True, "ingress_synthetic": True,
+            }, "Synthetic feature evidence mismatch")
+    return plan
+
+
+def require_postflight_tool(desc, plan):
+    tool = trusted(desc["postflight_tool"])
+    python = trusted(desc["python"])
+    require(sha(tool) == desc["postflight_tool_sha256"] and sha(python) == desc["python_sha256"],
+            "Postflight tool or runtime changed")
+    for path, key in (("/usr/bin/docker", "docker_sha256"), ("/usr/bin/openssl", "openssl_sha256"),
+                      ("/etc/ssl/certs/ca-certificates.crt", "ca_bundle_sha256")):
+        require(sha(trusted(path)) == plan[key], "Postflight dependency changed")
+    image = json.loads(docker("image", "inspect", plan["browser_image_id"]))
+    require(isinstance(image, list) and len(image) == 1 and image[0].get("Id") == plan["browser_image_id"],
+            "Approved browser image missing")
+    return python, tool
+
+
+def run_reviewed_postflight(desc, plan, candidate, ci, lock_fd):
+    """Run an independently reviewed tool; persist only its bounded, non-sensitive verdict."""
+    python, tool = require_postflight_tool(desc, plan)
+    payload = (json.dumps({"plan": plan, "lock_fd": lock_fd}, sort_keys=True) + "\n").encode()
+    require(len(payload) <= 4096, "Feature plan exceeds input limit")
+    process = subprocess.Popen([str(python), "-I", "-S", "-B", str(tool)], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                               pass_fds=(lock_fd,), start_new_session=True)
+    stdin, stdout = process.stdin, process.stdout
+    if stdin is None or stdout is None:
+        process.kill()
+        process.wait(timeout=10)
+        raise RuntimeError("Postflight pipes unavailable")
+    output = bytearray()
+    try:
+        stdin.write(payload)
+        stdin.close()
+        deadline = time.monotonic() + 180
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "Postflight timed out")
+            ready, _, _ = select.select([stdout], [], [], min(remaining, 1))
+            if not ready:
+                continue
+            chunk = os.read(stdout.fileno(), 1024)
+            if not chunk:
+                break
+            output.extend(chunk)
+            require(len(output) <= 8192, "Postflight output exceeded limit")
+        require(process.wait(timeout=max(1, deadline - time.monotonic())) == 0, "Postflight failed")
+    finally:
+        if not stdin.closed:
+            try: stdin.close()
+            except OSError: pass
+        if process.poll() is None:
+            try: os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError: pass
+            try: process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                process.wait(timeout=10)
+        stdout.close()
+    try: result = json.loads(output)
+    except (ValueError, UnicodeDecodeError) as error: raise RuntimeError("Invalid postflight result") from error
+    checks = {"live_browser_rendered": True, "required_report_requests": True, "ingress_runtime": True,
+              "read_only_proxy": True, "origin_tls_verified": True, "browser_isolated": True,
+              "synthetic_browser_evidence": True}
+    require(isinstance(result, dict) and set(result) == {
+        "version", "candidate", "image_ids", "ci_run", "browser_image_id", "caddy_id",
+        "ingress_network_id", "synthetic_evidence_sha256", "browser_security", "checks", "session_revoked"
+    } and type(result["version"]) is int and result["version"] == 1
+            and result["candidate"] == plan["candidate"]
+            and result["image_ids"] == {s: candidate["images"][s]["id"] for s in SERVICES}
+            and result["ci_run"] == ci and result["browser_image_id"] == plan["browser_image_id"]
+            and result["caddy_id"] == plan["caddy_id"] and result["ingress_network_id"] == plan["ingress_network_id"]
+            and result["browser_security"] == plan["browser_security"]
+            and result["synthetic_evidence_sha256"] == plan["synthetic_evidence_sha256"]
+            and result["checks"] == checks and result["session_revoked"] is True,
+            "Postflight result mismatch")
+    return result
 
 
 def verify_reviewed_images(desc, candidate, rendered, destination):
@@ -496,6 +630,8 @@ def release(cfg, revision, directory, preflight=None):
     if preflight:
         descriptor = read_preflight_descriptor(*preflight)
         require_external_review(descriptor, revision, candidate)
+        feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
+        require_postflight_tool(descriptor, feature_plan)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
                       "rollback": previous, "scope": "backend, worker, frontend; no migrations",
                       "preflight_descriptor_sha256": preflight[1] if preflight else None},
@@ -509,6 +645,11 @@ def release(cfg, revision, directory, preflight=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(read(active) == baseline, "Release baseline changed")
         preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
+        if preflight:
+            descriptor = read_preflight_descriptor(*preflight)
+            require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
+                    "Feature plan changed")
+            require_postflight_tool(descriptor, feature_plan)
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
@@ -551,6 +692,13 @@ def release(cfg, revision, directory, preflight=None):
                                          check=True, timeout=20)
                     require(not re.search(rb"Traceback \(most recent call last\)|\bCRITICAL\b|\bERROR\b",
                                           log.stdout + log.stderr), f"Runtime errors in {service}")
+            if preflight:
+                descriptor = read_preflight_descriptor(*preflight)
+                require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
+                        "Feature plan changed")
+                postflight = run_reviewed_postflight(descriptor, feature_plan, candidate, ci, lock.fileno())
+                save(destination / "postflight.json", postflight)
+                rows = smoke(cfg, candidate["images"], stable)
             require(schema(cfg) == baseline["schema"], "Schema changed during rollout")
             updated = {**baseline, "revision": revision, "images": candidate["images"], "override": str(next_override),
                        "identities": {s: [rows[n]["Id"], rows[n]["Image"]] for s, n in cfg["containers"].items()},
@@ -578,6 +726,8 @@ def release(cfg, revision, directory, preflight=None):
                 meta["locked_preflight_sha256"] = sha(destination / "locked-preflight.json")
                 meta["preflight_descriptor_sha256"] = preflight[1]
                 meta["image_verification_sha256"] = sha(destination / "image-verification.json")
+                meta["feature_plan_sha256"] = descriptor["feature_plan_sha256"]
+                meta["postflight_sha256"] = sha(destination / "postflight.json")
             next_live = live_metadata.parent / f".active-release-{revision}.json"
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)

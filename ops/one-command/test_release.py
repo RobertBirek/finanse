@@ -55,10 +55,12 @@ class ReleaseTests(unittest.TestCase):
                     "images": {s: {"id": s + "-id"} for s in release.SERVICES}}
         desc = {k: "/private/" + k for k in ("python", "bundle", "toolchain", "approval", "inventory",
                                                 "scope", "review_report", "readiness_report", "repository",
-                                                "external_review", "external_report", "verifier")}
+                                                "external_review", "external_report", "verifier",
+                                                "feature_plan", "postflight_tool")}
         desc.update({k: "1" * 64 for k in ("python_sha256", "launcher_sha256", "bundle_sha256",
                                            "toolchain_sha256", "inventory_sha256", "scope_sha256",
-                                           "external_review_sha256", "verifier_sha256")})
+                                           "external_review_sha256", "verifier_sha256", "feature_plan_sha256",
+                                           "postflight_tool_sha256")})
         desc["postgres_service"] = "postgres"
         cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
                "project": "finanse", "env_file": "/private/env"}
@@ -100,6 +102,98 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "External review mismatch"):
                 release.require_external_review(desc, "a" * 40, candidate)
 
+    def test_feature_plan_binds_scope_images_and_independent_synthetic_evidence(self):
+        candidate_sha, previous = "a" * 40, "b" * 40
+        candidate = {"images": {s: {"id": "sha256:" + str(i) * 64}
+                                for i, s in enumerate(release.SERVICES, 1)}}
+        image_ids = {s: candidate["images"][s]["id"] for s in release.SERVICES}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp); evidence_path = root / "evidence.json"; plan_path = root / "plan.json"
+            evidence = {"version": 1, "candidate": candidate_sha, "image_ids": image_ids, "ci_run": 42,
+                        "checks": {"reports_browser_rendered": True, "session_revoked": True,
+                                   "browser_isolated": True, "ingress_synthetic": True}}
+            evidence_path.write_text(json.dumps(evidence))
+            paths = ["frontend/nginx.conf", "frontend/src/pages/FinanceReports.tsx"]
+            plan = {"version": 1, "candidate": candidate_sha, "image_ids": image_ids, "ci_run": 42,
+                    "changed_paths": paths, "scope": "reports_ingress_v1", "account_email": "person@example.com",
+                    "caddy_id": "c" * 64, "ingress_network_id": "d" * 64,
+                    "browser_image_id": "sha256:" + "e" * 64, "synthetic_evidence": str(evidence_path),
+                    "synthetic_evidence_sha256": release.sha(evidence_path),
+                    "browser_security": "container_only_network_none_chromium_sandbox_disabled",
+                    "openssl_sha256": "1" * 64, "docker_sha256": "2" * 64, "ca_bundle_sha256": "3" * 64,
+                    "review_result": "accepted_no_open_critical_or_important"}
+            plan_path.write_text(json.dumps(plan))
+            desc = {"feature_plan": str(plan_path), "feature_plan_sha256": release.sha(plan_path)}
+            with (patch.object(release, "private_file", side_effect=lambda p: Path(p)),
+                  patch.object(release, "run", return_value=("\0".join(paths) + "\0").encode())):
+                self.assertEqual(release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                                                               {"revision": previous}, candidate, 42), plan)
+                with self.assertRaisesRegex(RuntimeError, "Feature plan mismatch"):
+                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 43)
+                with (patch.object(release, "run", return_value=b"backend/requirements.txt\0"),
+                      self.assertRaisesRegex(RuntimeError, "source scope mismatch")):
+                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 42)
+                unsupported = {**plan, "changed_paths": ["backend/requirements.txt"]}
+                plan_path.write_text(json.dumps(unsupported))
+                desc["feature_plan_sha256"] = release.sha(plan_path)
+                with (patch.object(release, "run", return_value=b"backend/requirements.txt\0"),
+                      self.assertRaisesRegex(RuntimeError, "Unsupported feature scope")):
+                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 42)
+                plan_path.write_text(json.dumps(plan))
+                desc["feature_plan_sha256"] = release.sha(plan_path)
+                evidence["checks"]["browser_isolated"] = False
+                evidence_path.write_text(json.dumps(evidence))
+                with self.assertRaisesRegex(RuntimeError, "evidence changed"):
+                    release.require_feature_plan({"repository": "/repo"}, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 42)
+
+    def test_reviewed_postflight_requires_exact_non_sensitive_verdict(self):
+        candidate_sha = "a" * 40
+        candidate = {"images": {s: {"id": "sha256:" + str(i) * 64}
+                                for i, s in enumerate(release.SERVICES, 1)}}
+        plan = {"candidate": candidate_sha, "browser_image_id": "sha256:" + "e" * 64,
+                "caddy_id": "c" * 64, "ingress_network_id": "d" * 64,
+                "synthetic_evidence_sha256": "f" * 64, "account_email": "person@example.com",
+                "browser_security": "container_only_network_none_chromium_sandbox_disabled",
+                "openssl_sha256": "1" * 64, "docker_sha256": "2" * 64, "ca_bundle_sha256": "3" * 64}
+        result = {"version": 1, "candidate": candidate_sha,
+                  "image_ids": {s: candidate["images"][s]["id"] for s in release.SERVICES},
+                  "ci_run": 42, "browser_image_id": plan["browser_image_id"], "caddy_id": plan["caddy_id"],
+                  "ingress_network_id": plan["ingress_network_id"],
+                  "browser_security": plan["browser_security"],
+                  "synthetic_evidence_sha256": plan["synthetic_evidence_sha256"], "session_revoked": True,
+                  "checks": {"live_browser_rendered": True, "required_report_requests": True,
+                             "ingress_runtime": True, "read_only_proxy": True, "origin_tls_verified": True,
+                             "browser_isolated": True, "synthetic_browser_evidence": True}}
+        with TemporaryDirectory() as tmp:
+            tool = Path(tmp) / "tool.py"
+            prefix = "import fcntl,json,os,sys\nx=json.load(sys.stdin)\nos.fstat(x['lock_fd'])\nfcntl.flock(x['lock_fd'],fcntl.LOCK_EX|fcntl.LOCK_NB)\n"
+            tool.write_text(prefix + "print(" + repr(json.dumps(result)) + ")\n")
+            desc = {"postflight_tool": str(tool), "postflight_tool_sha256": release.sha(tool),
+                    "python": str(Path(sys.executable).resolve()),
+                    "python_sha256": release.sha(Path(sys.executable).resolve())}
+            lock_path = Path(tmp) / "lock"; lock_path.touch()
+            actual_sha = release.sha
+            def pinned_sha(path):
+                return {"/usr/bin/openssl": "1" * 64, "/usr/bin/docker": "2" * 64,
+                        "/etc/ssl/certs/ca-certificates.crt": "3" * 64}.get(str(path)) or actual_sha(path)
+            with (lock_path.open("r+") as lock,
+                  patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+                  patch.object(release, "sha", side_effect=pinned_sha),
+                  patch.object(release, "docker", return_value=json.dumps([{"Id":plan["browser_image_id"]}]).encode())):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(release.run_reviewed_postflight(desc, plan, candidate, 42, lock.fileno()), result)
+                with lock_path.open("r+") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result["session_revoked"] = False
+                tool.write_text(prefix + "print(" + repr(json.dumps(result)) + ")\n")
+                desc["postflight_tool_sha256"] = release.sha(tool)
+                with self.assertRaisesRegex(RuntimeError, "result mismatch"):
+                    release.run_reviewed_postflight(desc, plan, candidate, 42, lock.fileno())
+
     @unittest.skipUnless(__import__("os").geteuid() == 0, "trusted production paths require root")
     def test_locked_preflight_executes_a_pinned_fake_launcher(self):
         candidate_sha, previous = "a" * 40, "b" * 40
@@ -131,7 +225,9 @@ class ReleaseTests(unittest.TestCase):
                          "inventory_sha256": pins, "scope_sha256": pins, "postgres_service": "postgres",
                          "external_review": str(external_review), "external_review_sha256": release.sha(external_review),
                          "external_report": str(external_report), "verifier": str(root / "verifier"),
-                         "verifier_sha256": pins})
+                         "verifier_sha256": pins, "feature_plan": str(root / "feature-plan"),
+                         "feature_plan_sha256": pins, "postflight_tool": str(root / "postflight"),
+                         "postflight_tool_sha256": pins})
             descriptor = root / "descriptor"; descriptor.write_text(json.dumps(desc)); descriptor.chmod(0o600)
             cfg = {"compose": ["/base.yaml", "/prod.yaml"], "active_release": "/active.json",
                    "project": "finanse", "env_file": "/private/env"}
@@ -160,6 +256,8 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "verify_archive"),
                   patch.object(release, "read_preflight_descriptor", return_value={}),
                   patch.object(release, "require_external_review"),
+                  patch.object(release, "require_feature_plan", return_value={}),
+                  patch.object(release, "require_postflight_tool"),
                   patch.object(release, "run_locked_preflight", side_effect=blocked_under_lock),
                   patch.object(release, "docker") as docker,
                   patch.object(release, "production_matches") as production,
@@ -212,6 +310,8 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "verify_archive"),
                   patch.object(release, "read_preflight_descriptor", return_value={}),
                   patch.object(release, "require_external_review"),
+                  patch.object(release, "require_feature_plan", return_value={}),
+                  patch.object(release, "require_postflight_tool"),
                   patch.object(release, "run_locked_preflight", return_value={}),
                   patch.object(release, "production_matches"), patch.object(release, "schema", return_value="schema1"),
                   patch.object(release, "check_backup_runtime"), patch.object(release, "docker"),
@@ -226,6 +326,55 @@ class ReleaseTests(unittest.TestCase):
                     release.release(cfg, candidate_sha, root, (Path("/descriptor"), "1" * 64))
                 run.assert_not_called()
                 switch.assert_not_called()
+
+    def test_failed_postflight_rolls_back_before_verified_metadata(self):
+        candidate_sha, previous = "a" * 40, "b" * 40
+        candidate = {"revision": candidate_sha, "schema": "schema1",
+                     "images": {s: {"id": s} for s in release.SERVICES}}
+        snapshot = "d" * 64
+        backup = json.dumps({"snapshot": snapshot, "restored_snapshot": snapshot, "schema": "schema1",
+                             "ledger_ok": True, "retention_ok": True}).encode()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp); lock_path = root / "deploy.lock"; lock_path.touch()
+            override = root / "old.yaml"; override.write_text("old")
+            baseline = {"revision": previous, "schema": "schema1", "override": str(override),
+                        "images": candidate["images"]}
+            live = root / "active-release.json"
+            cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token",
+                   "env_file": "/private/env", "backup_restore": "/backup", "active_release": str(live),
+                   "containers": {"backend": "backend", "worker": "worker"}}
+            def read_value(path):
+                return {"revision": previous} if Path(path) == live else baseline
+            with ExitStack() as stack:
+                for ctx in (patch.object(release, "trusted", side_effect=lambda p, *args: Path(p)),
+                            patch.object(release, "read", side_effect=read_value),
+                            patch.object(release, "assert_scope", return_value=True),
+                            patch.object(release, "artifact", return_value=(candidate, Path("/archive"), 42)),
+                            patch.object(release, "verify_archive"),
+                            patch.object(release, "read_preflight_descriptor", return_value={}),
+                            patch.object(release, "require_external_review"),
+                            patch.object(release, "require_feature_plan", return_value={}),
+                            patch.object(release, "require_postflight_tool"),
+                            patch.object(release, "run_locked_preflight", return_value={}),
+                            patch.object(release, "production_matches", return_value={}),
+                            patch.object(release, "schema", return_value="schema1"),
+                            patch.object(release, "check_backup_runtime"), patch.object(release, "docker"),
+                            patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
+                            patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
+                            patch.object(release, "verify_reviewed_images"), patch.object(release, "run", return_value=backup),
+                            patch.object(release, "wait_queue_empty"), patch.object(release, "queue_empty", return_value=True),
+                            patch.object(release, "switch"), patch.object(release, "wait_smoke"),
+                            patch.object(release, "smoke", return_value={}), patch.object(release.time, "sleep"),
+                            patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b'', b'')),
+                            patch.object(release, "run_reviewed_postflight", side_effect=RuntimeError("postflight failed")),
+                            patch("builtins.input", return_value=candidate_sha), patch("builtins.print")):
+                    stack.enter_context(ctx)
+                rollback = stack.enter_context(patch.object(release, "restore_application"))
+                replace = stack.enter_context(patch.object(release.os, "replace"))
+                with self.assertRaisesRegex(RuntimeError, "postflight failed"):
+                    release.release(cfg, candidate_sha, root, (Path("/descriptor"), "1" * 64))
+                rollback.assert_called_once_with(cfg, override, baseline["images"], {})
+                self.assertFalse(any(call.args[1] == live for call in replace.call_args_list))
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)
