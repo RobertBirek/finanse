@@ -150,6 +150,16 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Invalid synthetic feature evidence path"):
                     release.require_feature_plan(cfg, desc, candidate_sha,
                                                  {"revision": previous}, candidate, 42)
+                evidence["checks"]["browser_isolated"] = 1
+                evidence_path.write_text(json.dumps(evidence))
+                numeric = {**plan, "synthetic_evidence_sha256": release.sha(evidence_path)}
+                plan_path.write_text(json.dumps(numeric))
+                desc["feature_plan_sha256"] = release.sha(plan_path)
+                with self.assertRaisesRegex(RuntimeError, "Synthetic feature evidence mismatch"):
+                    release.require_feature_plan(cfg, desc, candidate_sha,
+                                                 {"revision": previous}, candidate, 42)
+                evidence["checks"]["browser_isolated"] = True
+                evidence_path.write_text(json.dumps(evidence))
                 plan_path.write_text(json.dumps(plan))
                 desc["feature_plan_sha256"] = release.sha(plan_path)
                 evidence["checks"]["browser_isolated"] = False
@@ -196,6 +206,12 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(release.run_reviewed_postflight(desc, plan, candidate, 42, lock.fileno()), result)
                 with lock_path.open("r+") as other, self.assertRaises(BlockingIOError):
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result["checks"]["browser_isolated"] = 1
+                tool.write_text(prefix + "print(" + repr(json.dumps(result)) + ")\n")
+                desc["postflight_tool_sha256"] = release.sha(tool)
+                with self.assertRaisesRegex(RuntimeError, "result mismatch"):
+                    release.run_reviewed_postflight(desc, plan, candidate, 42, lock.fileno())
+                result["checks"]["browser_isolated"] = True
                 result["session_revoked"] = False
                 tool.write_text(prefix + "print(" + repr(json.dumps(result)) + ")\n")
                 desc["postflight_tool_sha256"] = release.sha(tool)

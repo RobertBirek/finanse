@@ -158,7 +158,8 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
     require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
             and plan["version"] == 1, "Invalid feature plan")
     image_ids = {s: candidate["images"][s]["id"] for s in SERVICES}
-    require(plan["candidate"] == revision and plan["image_ids"] == image_ids and plan["ci_run"] == ci
+    require(plan["candidate"] == revision and plan["image_ids"] == image_ids
+            and type(plan["ci_run"]) is int and plan["ci_run"] == ci
             and plan["scope"] == "reports_ingress_v1"
             and plan["browser_security"] == "container_only_network_none_chromium_sandbox_disabled"
             and plan["review_result"] == "accepted_no_open_critical_or_important", "Feature plan mismatch")
@@ -199,10 +200,11 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
     require(isinstance(evidence, dict) and set(evidence) == {"version", "candidate", "image_ids", "ci_run", "checks"}
             and type(evidence["version"]) is int and evidence["version"] == 1
             and evidence["candidate"] == revision and evidence["image_ids"] == image_ids
-            and evidence["ci_run"] == ci and evidence["checks"] == {
+            and type(evidence["ci_run"]) is int and evidence["ci_run"] == ci and evidence["checks"] == {
                 "reports_browser_rendered": True, "session_revoked": True,
                 "browser_isolated": True, "ingress_synthetic": True,
-            }, "Synthetic feature evidence mismatch")
+            } and all(value is True for value in evidence["checks"].values()),
+            "Synthetic feature evidence mismatch")
     return plan
 
 
@@ -275,11 +277,13 @@ def run_reviewed_postflight(desc, plan, candidate, ci, lock_fd):
     } and type(result["version"]) is int and result["version"] == 1
             and result["candidate"] == plan["candidate"]
             and result["image_ids"] == {s: candidate["images"][s]["id"] for s in SERVICES}
-            and result["ci_run"] == ci and result["browser_image_id"] == plan["browser_image_id"]
+            and type(result["ci_run"]) is int and result["ci_run"] == ci
+            and result["browser_image_id"] == plan["browser_image_id"]
             and result["caddy_id"] == plan["caddy_id"] and result["ingress_network_id"] == plan["ingress_network_id"]
             and result["browser_security"] == plan["browser_security"]
             and result["synthetic_evidence_sha256"] == plan["synthetic_evidence_sha256"]
-            and result["checks"] == checks and result["session_revoked"] is True,
+            and result["checks"] == checks and all(value is True for value in result["checks"].values())
+            and result["session_revoked"] is True,
             "Postflight result mismatch")
     return result
 
