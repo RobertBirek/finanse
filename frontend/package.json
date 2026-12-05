@@ -44,7 +44,10 @@
   },
   "overrides": {
     "@typescript-eslint/typescript-estree@8.72.0": {
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.10"
+    },
+    "eslint": {
+      "file-entry-cache": "8.0.0"
     },
     "ws": "^8.23.0"
   }
