@@ -95,6 +95,82 @@ class MigrationReleaseTests(unittest.TestCase):
         self.calls.migrate.assert_called_once()
         self.assertEqual(self.calls.inhibit_restore.call_count, 2)
 
+    def test_uncertain_migrator_after_candidate_start_reestablishes_fences(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.migrator_quiescent.side_effect = [True, True, False]
+        self.calls.start_and_verify.side_effect = RuntimeError("candidate health failed")
+        with self.assertRaisesRegex(RecoveryRequired, "uncertain"):
+            execute_migration(self.release, self.operations)
+        self.assertEqual(self.calls.inhibit_restore.call_count, 2)
+        self.calls.fence_application.assert_called_once()
+        self.calls.prepare_restore_runtime.assert_called_once_with("new-head")
+        self.calls.start_and_verify.assert_called_once_with("new-app", "new-head")
+        calls = self.calls.mock_calls
+        last_quiescent = max(i for i, item in enumerate(calls) if item == call.migrator_quiescent())
+        last_inhibit = max(i for i, item in enumerate(calls) if item == call.inhibit_restore())
+        self.assertLess(last_inhibit, last_quiescent)
+        self.assertLess(calls.index(call.fence_application()), last_quiescent)
+
+    def test_partial_candidate_start_leaves_no_writers_and_restore_inhibited(self):
+        state = {"restore_inhibited": False, "writers_running": False}
+
+        def inhibit():
+            state["restore_inhibited"] = True
+
+        def activate_runtime(_schema):
+            state["restore_inhibited"] = False
+
+        def start_candidate(_revision, _schema):
+            state["writers_running"] = True
+            raise RuntimeError("partial application start")
+
+        def fence():
+            state["writers_running"] = False
+
+        self.calls.inhibit_restore.side_effect = inhibit
+        self.calls.prepare_restore_runtime.side_effect = activate_runtime
+        self.calls.start_and_verify.side_effect = start_candidate
+        self.calls.fence_application.side_effect = fence
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.migrator_quiescent.side_effect = [True, True, False]
+        with self.assertRaises(RecoveryRequired):
+            execute_migration(self.release, self.operations)
+        self.assertEqual(state, {"restore_inhibited": True, "writers_running": False})
+
+    def test_failed_reinhibition_still_fences_a_started_candidate(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.start_and_verify.side_effect = RuntimeError("candidate health failed")
+        self.calls.inhibit_restore.side_effect = [None, RuntimeError("inhibition failed")]
+        with self.assertRaises(RecoveryRequired):
+            execute_migration(self.release, self.operations)
+        self.calls.fence_application.assert_called_once()
+        self.calls.start_and_verify.assert_called_once()
+
+    def test_partial_runtime_activation_reinhibits_before_uncertain_migrator_check(self):
+        self.calls.read_schema.side_effect = [("old-head",), ("new-head",)]
+        self.calls.migrator_quiescent.side_effect = [True, True, False]
+        self.calls.prepare_restore_runtime.side_effect = RuntimeError("runtime activation interrupted")
+        with self.assertRaisesRegex(RecoveryRequired, "uncertain"):
+            execute_migration(self.release, self.operations)
+        self.assertEqual(self.calls.inhibit_restore.call_count, 2)
+        self.calls.start_and_verify.assert_not_called()
+
+    def test_partial_recovery_runtime_activation_reinhibits_again(self):
+        self.calls.migrate.side_effect = RuntimeError("migration failed")
+        self.calls.prepare_restore_runtime.side_effect = RuntimeError("partial runtime activation")
+        with self.assertRaises(RecoveryRequired):
+            execute_migration(self.release, self.operations)
+        self.assertEqual(self.calls.inhibit_restore.call_count, 3)
+        self.calls.start_and_verify.assert_not_called()
+
+    def test_failed_recovery_start_reinhibits_and_refences_writers(self):
+        self.calls.migrate.side_effect = RuntimeError("migration failed")
+        self.calls.start_and_verify.side_effect = RuntimeError("partial recovery start")
+        with self.assertRaises(RecoveryRequired):
+            execute_migration(self.release, self.operations)
+        self.assertEqual(self.calls.inhibit_restore.call_count, 3)
+        self.assertEqual(self.calls.fence_application.call_count, 2)
+
     def test_empty_multiple_or_unknown_schema_blocks_recovery(self):
         self.calls.migrate.side_effect = RuntimeError("migration failed")
         for observed in ((), ("old-head", "new-head"), ("unknown",)):
@@ -124,6 +200,7 @@ class MigrationReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RecoveryRequired, "Could not verify"):
             execute_migration(self.release, self.operations)
         self.calls.start_and_verify.assert_called_once_with("new-app", "new-head")
+        self.assertEqual(self.calls.inhibit_restore.call_count, 2)
 
 
 class MigrationOperatorTests(unittest.TestCase):

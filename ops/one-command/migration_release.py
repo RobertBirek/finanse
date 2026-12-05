@@ -74,20 +74,53 @@ def execute_migration(release: MigrationRelease, ops: MigrationOperations) -> No
     _require_schema(ops, release.previous_schema)
     ops.inhibit_restore()
 
+    runtime_may_be_active = False
+    application_may_be_running = False
+
+    def restore_guards() -> None:
+        nonlocal runtime_may_be_active, application_may_be_running
+        guard_failure: BaseException | None = None
+        if runtime_may_be_active:
+            try:
+                ops.inhibit_restore()
+                runtime_may_be_active = False
+            except BaseException as error:  # noqa: BLE001 - attempt both safety guards
+                guard_failure = error
+        if application_may_be_running:
+            try:
+                ops.fence_application()
+                application_may_be_running = False
+            except BaseException as error:  # noqa: BLE001 - report only after both attempts
+                if guard_failure is None:
+                    guard_failure = error
+        if guard_failure is not None:
+            raise RecoveryRequired("Could not verify recovery guards") from guard_failure
+
     try:
         ops.migrate(release.target_schema)
         if not ops.migrator_quiescent():
             raise RecoveryRequired("Migration has no confirmed terminal outcome")
         _require_schema(ops, release.target_schema)
+        # Either callback may change state before raising; mark its effects first.
+        runtime_may_be_active = True
         ops.prepare_restore_runtime(release.target_schema)
+        application_may_be_running = True
         ops.start_and_verify(release.candidate_revision, release.target_schema)
         _require_schema(ops, release.target_schema)
     except BaseException as failure:
         try:
+            # A runtime switch can release restore inhibition, and a failed
+            # application start can leave writers running. Restore both guards
+            # before relying on a possibly uncertain migrator observation.
+            runtime_guarded = runtime_may_be_active
+            application_guarded = application_may_be_running
+            restore_guards()
             if not ops.migrator_quiescent():
                 raise RecoveryRequired("Migration is still running or its outcome is uncertain")
-            ops.inhibit_restore()
-            ops.fence_application()
+            if not runtime_guarded:
+                ops.inhibit_restore()
+            if not application_guarded:
+                ops.fence_application()
             observed = ops.read_schema()
             if observed == (release.previous_schema,):
                 revision, schema = release.previous_revision, release.previous_schema
@@ -96,12 +129,17 @@ def execute_migration(release: MigrationRelease, ops: MigrationOperations) -> No
             else:
                 raise RecoveryRequired("No approved app for the observed Alembic state")
 
+            runtime_may_be_active = True
             ops.prepare_restore_runtime(schema)
             _require_schema(ops, schema)
+            application_may_be_running = True
             ops.start_and_verify(revision, schema)
             _require_schema(ops, schema)
-        except RecoveryRequired:
-            raise
         except BaseException as recovery_failure:
+            # Recovery itself can partially release inhibition or start an app.
+            # Attempt both guards again even when one of them raises.
+            restore_guards()
+            if isinstance(recovery_failure, RecoveryRequired):
+                raise
             raise RecoveryRequired("Could not verify application recovery") from recovery_failure
         raise ApplicationRecovered(revision, schema) from failure
