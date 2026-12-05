@@ -68,6 +68,7 @@ TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     "ops/one-command/finanse-release",
     "ops/one-command/test_release.py",
     "ops/live-production/Dockerfile.vite",
+    "ops/live-production/frontend-watch.sh",
     "ops/live-production/acceptance.compose.yaml",
     "ops/live-production/compose.live.yaml",
     "ops/live-production/nginx.conf",

@@ -1,0 +1,9 @@
+{
+    auto_https off
+    admin off
+}
+http://finanse.birek.online {
+    reverse_proxy frontend:80 {
+        header_up Host finanse.birek.online
+    }
+}
