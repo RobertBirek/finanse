@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import tarfile
@@ -47,6 +48,277 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
+def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchain_sha256, scope_sha256):
+    """Reject a preflight that does not bind the exact approved release baseline."""
+    require(isinstance(report, dict) and report.get("report_version") == 2,
+            "Invalid release preflight report")
+    require(report.get("candidate") == revision and report.get("action") == "app_only"
+            and report.get("reason_codes") == [] and report.get("pending_migrations") == []
+            and report.get("schema_from") == baseline["schema"]
+            and report.get("schema_to") == baseline["schema"], "Release preflight blocked")
+    gates = report.get("required_gates")
+    known_gates = {"external_configuration_scope_review", "approved_tooling_review", "approval", "ci_build",
+                   "verify_release", "backup_restore", "fenced_retention", "rollback_compatibility", "runtime"}
+    require(isinstance(gates, list) and all(isinstance(g, str) for g in gates)
+            and len(gates) == len(set(gates))
+            and known_gates - {"approved_tooling_review"} <= set(gates) <= known_gates,
+            "Unsupported release preflight gate")
+    require(report.get("checker_bundle_sha256") == bundle_sha256
+            and report.get("toolchain_sha256") == toolchain_sha256
+            and report.get("review_scope_sha256") == scope_sha256,
+            "Release preflight pin mismatch")
+    require(report.get("service_revisions") == {s: baseline["revision"] for s in SERVICES}
+            and report.get("image_ids") == {s: baseline["images"][s]["id"] for s in SERVICES},
+            "Release preflight baseline mismatch")
+
+
+def read_preflight_descriptor(descriptor_path, descriptor_sha256):
+    require(DIGEST.fullmatch(descriptor_sha256) is not None, "Invalid preflight descriptor pin")
+    path = private_file(descriptor_path)
+    require(sha(path) == descriptor_sha256, "Preflight descriptor changed")
+    desc = read(path)
+    keys = {"python", "python_sha256", "bundle", "launcher_sha256", "bundle_sha256",
+            "toolchain", "toolchain_sha256", "approval", "inventory", "inventory_sha256",
+            "scope", "scope_sha256", "review_report", "readiness_report", "repository",
+            "postgres_service", "external_review", "external_review_sha256", "external_report",
+            "verifier", "verifier_sha256", "feature_plan", "feature_plan_sha256",
+            "postflight_tool", "postflight_tool_sha256"}
+    require(isinstance(desc, dict) and set(desc) == keys, "Invalid preflight descriptor")
+    for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
+                "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256",
+                "feature_plan_sha256", "postflight_tool_sha256"):
+        require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
+                "Invalid preflight pin")
+    return desc
+
+
+def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256):
+    """Run the separately approved launcher while the caller owns the deploy lock."""
+    desc = read_preflight_descriptor(descriptor_path, descriptor_sha256)
+    require_external_review(desc, revision, candidate)
+    python = trusted(desc["python"])
+    launcher = trusted(Path(desc["bundle"]) / "preflight_launcher.py")
+    require(sha(python) == desc["python_sha256"] and sha(launcher) == desc["launcher_sha256"],
+            "Preflight launcher or runtime changed")
+    require(len(cfg["compose"]) >= 2, "Incomplete Compose configuration")
+    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as scratch:
+        args = [str(python), "-I", "-S", "-B", str(launcher),
+                "--bundle", desc["bundle"], "--bundle-sha256", desc["bundle_sha256"],
+                "--toolchain", desc["toolchain"], "--toolchain-sha256", desc["toolchain_sha256"],
+                "--approval", desc["approval"], "--check", "--repository", desc["repository"],
+                "--candidate", revision, "--active-release", cfg["active_release"],
+                "--approved-inventory", desc["inventory"], "--inventory-sha256", desc["inventory_sha256"],
+                "--project", cfg["project"], "--env-file", cfg["env_file"]]
+        for path in [*cfg["compose"], baseline["override"]]:
+            args.extend(("--compose-file", path))
+        args.extend(("--postgres-service", desc["postgres_service"], "--scratch-directory", scratch,
+                     "--review-scope", desc["scope"], "--review-scope-sha256", desc["scope_sha256"],
+                     "--review-report", desc["review_report"], "--isolated-compose",
+                     "--readiness-report", desc["readiness_report"]))
+        output = run(*args, timeout=180, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    require(len(output) <= 1_000_000, "Preflight report too large")
+    try:
+        report = json.loads(output)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RuntimeError("Invalid release preflight report") from error
+    require_locked_preflight(report, revision, baseline, desc["bundle_sha256"],
+                             desc["toolchain_sha256"], desc["scope_sha256"])
+    return report
+
+
+def require_external_review(desc, revision, candidate):
+    """Bind independent external configuration review to the actual images."""
+    path = private_file(desc["external_review"])
+    require(sha(path) == desc["external_review_sha256"], "External review changed")
+    review = read(path)
+    require(isinstance(review, dict) and set(review) == {
+        "version", "candidate", "inventory_sha256", "image_ids", "result", "report_sha256"
+    }, "Invalid external review")
+    require(review["version"] == 1 and review["candidate"] == revision
+            and review["inventory_sha256"] == desc["inventory_sha256"]
+            and review["image_ids"] == {s: candidate["images"][s]["id"] for s in SERVICES}
+            and review["result"] == "accepted_no_open_critical_or_important"
+            and isinstance(review["report_sha256"], str)
+            and DIGEST.fullmatch(review["report_sha256"]) is not None,
+            "External review mismatch")
+    report = private_file(desc["external_report"])
+    require(sha(report) == review["report_sha256"], "External review report changed")
+
+
+def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
+    """Bind a reviewed feature plan and synthetic evidence to exact release bytes."""
+    path = private_file(desc["feature_plan"])
+    require(sha(path) == desc["feature_plan_sha256"], "Feature plan changed")
+    plan = read(path)
+    fields = {"version", "candidate", "image_ids", "ci_run", "changed_paths", "scope", "account_email",
+              "caddy_id", "ingress_network_id", "ingress_network_name", "backend_container", "frontend_container",
+              "browser_image_id", "synthetic_evidence",
+              "synthetic_evidence_sha256", "browser_security", "openssl_sha256", "docker_sha256",
+              "ca_bundle_sha256", "review_result"}
+    require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
+            and plan["version"] == 1, "Invalid feature plan")
+    image_ids = {s: candidate["images"][s]["id"] for s in SERVICES}
+    require(plan["candidate"] == revision and plan["image_ids"] == image_ids
+            and type(plan["ci_run"]) is int and plan["ci_run"] == ci
+            and plan["scope"] == "reports_ingress_v1"
+            and plan["browser_security"] == "container_only_network_none_chromium_sandbox_disabled"
+            and plan["review_result"] == "accepted_no_open_critical_or_important", "Feature plan mismatch")
+    require(isinstance(plan["account_email"], str) and len(plan["account_email"]) <= 254
+            and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", plan["account_email"]) is not None,
+            "Invalid feature probe account")
+    require(plan["backend_container"] == cfg["containers"]["backend"]
+            and plan["frontend_container"] == cfg["containers"]["frontend"]
+            and all(isinstance(plan[k], str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", plan[k])
+                    for k in ("backend_container", "frontend_container", "ingress_network_name")),
+            "Invalid feature runtime names")
+    require(all(isinstance(plan[k], str) and DIGEST.fullmatch(plan[k]) is not None
+                for k in ("caddy_id", "ingress_network_id", "synthetic_evidence_sha256", "openssl_sha256",
+                          "docker_sha256", "ca_bundle_sha256"))
+            and isinstance(plan["browser_image_id"], str)
+            and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["browser_image_id"]) is not None,
+            "Invalid feature plan pin")
+    paths = run("/usr/bin/git", "-C", cfg["repository"], "diff", "--no-renames", "--name-only", "-z",
+                baseline["revision"], revision).decode().split("\0")[:-1]
+    require(isinstance(plan["changed_paths"], list) and all(isinstance(p, str) for p in plan["changed_paths"])
+            and plan["changed_paths"] == sorted(set(paths)), "Feature plan source scope mismatch")
+    supported = {"frontend/Dockerfile", "frontend/nginx.conf", "frontend/ingress-watch.sh",
+                 "frontend/src/pages/FinanceReports.tsx"}
+    for changed in paths:
+        if changed.startswith("backend/") and not changed.startswith("backend/tests/"):
+            raise RuntimeError("Unsupported feature scope")
+        if changed == ".dockerignore":
+            raise RuntimeError("Unsupported feature scope")
+        if (changed.startswith("frontend/") and not changed.startswith(("frontend/e2e/", "frontend/release-e2e/"))
+                and re.fullmatch(r"frontend/src/(?:[^/]+/)*[^/]+\.test\.tsx?", changed) is None
+                and changed not in supported):
+            raise RuntimeError("Unsupported feature scope")
+    require(isinstance(plan["synthetic_evidence"], str)
+            and Path(plan["synthetic_evidence"]).is_absolute(), "Invalid synthetic feature evidence path")
+    evidence_path = private_file(plan["synthetic_evidence"])
+    require(sha(evidence_path) == plan["synthetic_evidence_sha256"], "Synthetic feature evidence changed")
+    evidence = read(evidence_path)
+    require(isinstance(evidence, dict) and set(evidence) == {"version", "candidate", "image_ids", "ci_run", "checks"}
+            and type(evidence["version"]) is int and evidence["version"] == 1
+            and evidence["candidate"] == revision and evidence["image_ids"] == image_ids
+            and type(evidence["ci_run"]) is int and evidence["ci_run"] == ci and evidence["checks"] == {
+                "reports_browser_rendered": True, "session_revoked": True,
+                "browser_isolated": True, "ingress_synthetic": True,
+            } and all(value is True for value in evidence["checks"].values()),
+            "Synthetic feature evidence mismatch")
+    return plan
+
+
+def require_postflight_tool(desc, plan):
+    tool = trusted(desc["postflight_tool"])
+    python = trusted(desc["python"])
+    require(sha(tool) == desc["postflight_tool_sha256"] and sha(python) == desc["python_sha256"],
+            "Postflight tool or runtime changed")
+    for path, key in (("/usr/bin/docker", "docker_sha256"), ("/usr/bin/openssl", "openssl_sha256"),
+                      ("/etc/ssl/certs/ca-certificates.crt", "ca_bundle_sha256")):
+        require(sha(trusted(path)) == plan[key], "Postflight dependency changed")
+    image = json.loads(docker("image", "inspect", plan["browser_image_id"]))
+    require(isinstance(image, list) and len(image) == 1 and image[0].get("Id") == plan["browser_image_id"],
+            "Approved browser image missing")
+    return python, tool
+
+
+def run_reviewed_postflight(desc, plan, candidate, ci, lock_fd):
+    """Run an independently reviewed tool; persist only its bounded, non-sensitive verdict."""
+    python, tool = require_postflight_tool(desc, plan)
+    payload = (json.dumps({"plan": plan, "lock_fd": lock_fd}, sort_keys=True) + "\n").encode()
+    require(len(payload) <= 4096, "Feature plan exceeds input limit")
+    process = subprocess.Popen([str(python), "-I", "-S", "-B", str(tool)], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
+                               pass_fds=(lock_fd,), start_new_session=True)
+    stdin, stdout = process.stdin, process.stdout
+    if stdin is None or stdout is None:
+        process.kill()
+        process.wait(timeout=10)
+        raise RuntimeError("Postflight pipes unavailable")
+    output = bytearray()
+    try:
+        stdin.write(payload)
+        stdin.close()
+        deadline = time.monotonic() + 180
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "Postflight timed out")
+            ready, _, _ = select.select([stdout], [], [], min(remaining, 1))
+            if not ready:
+                continue
+            chunk = os.read(stdout.fileno(), 1024)
+            if not chunk:
+                break
+            output.extend(chunk)
+            require(len(output) <= 8192, "Postflight output exceeded limit")
+        require(process.wait(timeout=max(1, deadline - time.monotonic())) == 0, "Postflight failed")
+    finally:
+        if not stdin.closed:
+            try: stdin.close()
+            except OSError: pass
+        if process.poll() is None:
+            try: os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError: pass
+            try: process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                try: os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                process.wait(timeout=10)
+        stdout.close()
+    try: result = json.loads(output)
+    except (ValueError, UnicodeDecodeError) as error: raise RuntimeError("Invalid postflight result") from error
+    checks = {"live_browser_rendered": True, "required_report_requests": True, "ingress_runtime": True,
+              "read_only_proxy": True, "origin_tls_verified": True, "browser_isolated": True,
+              "synthetic_browser_evidence": True}
+    require(isinstance(result, dict) and set(result) == {
+        "version", "candidate", "image_ids", "ci_run", "browser_image_id", "caddy_id",
+        "ingress_network_id", "synthetic_evidence_sha256", "browser_security", "checks", "session_revoked"
+    } and type(result["version"]) is int and result["version"] == 1
+            and result["candidate"] == plan["candidate"]
+            and result["image_ids"] == {s: candidate["images"][s]["id"] for s in SERVICES}
+            and type(result["ci_run"]) is int and result["ci_run"] == ci
+            and result["browser_image_id"] == plan["browser_image_id"]
+            and result["caddy_id"] == plan["caddy_id"] and result["ingress_network_id"] == plan["ingress_network_id"]
+            and result["browser_security"] == plan["browser_security"]
+            and result["synthetic_evidence_sha256"] == plan["synthetic_evidence_sha256"]
+            and result["checks"] == checks and all(value is True for value in result["checks"].values())
+            and result["session_revoked"] is True,
+            "Postflight result mismatch")
+    return result
+
+
+def verify_reviewed_images(desc, candidate, rendered, destination):
+    verifier = trusted(desc["verifier"])
+    python = trusted(desc["python"])
+    require(sha(verifier) == desc["verifier_sha256"] and sha(python) == desc["python_sha256"],
+            "Image verifier or runtime changed")
+    users = {s: rendered["services"][s].get("user") for s in ("backend", "worker")}
+    require(all(isinstance(user, str) and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", user)
+                for user in users.values()), "Rendered service user must be numeric and non-root")
+    save(destination / "release.json", {"revision": candidate["revision"],
+         **{s: candidate["images"][s]["tag"] for s in ("backend", "worker")}})
+    output = run(str(python), "-I", "-B", str(verifier), "--release", str(destination),
+                 "--backend-user", users["backend"], "--worker-user", users["worker"],
+                 timeout=300, env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+    require(len(output) <= 1_000_000, "Image verification report too large")
+    report = json.loads(output)
+    require(report.get("passed") is True and report.get("revision") == candidate["revision"]
+            and all(report.get("services", {}).get(s, {}).get("image_id") == candidate["images"][s]["id"]
+                    for s in ("backend", "worker")), "Image verification mismatch")
+    for service in ("backend", "worker"):
+        result = report["services"][service]
+        uid, gid = map(int, users[service].split(":"))
+        require(result.get("uid") == uid and result.get("gid") == gid
+                and result.get("module") == ("app.main" if service == "backend" else "app.worker")
+                and result.get("image_tag") == candidate["images"][service]["tag"]
+                and type(result.get("files_read")) is int and result["files_read"] > 0
+                and result.get("cleanup", {}).get("absent") is True,
+                "Image verification details or cleanup mismatch")
+    save(destination / "image-verification.json", report)
+    return report
+
+
 def save(path, value):
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".release-")
     with os.fdopen(fd, "w") as stream:
@@ -63,6 +335,13 @@ def trusted(path, mode_mask=0o022):
     for item in (p, *p.parents):
         stat = item.stat()
         require(stat.st_uid == 0 and not stat.st_mode & mode_mask, f"Untrusted owner or mode: {item}")
+    return p
+
+
+def private_file(path):
+    p = trusted(path)
+    require(p.stat().st_mode & 0o777 == 0o600 and p.parent.stat().st_mode & 0o777 == 0o700,
+            "Private evidence requires file 0600 and parent directory 0700")
     return p
 
 
@@ -111,7 +390,7 @@ def application_scope(paths):
     return changes
 
 
-def assert_scope(config, revision, previous):
+def assert_scope(config, revision, previous, reviewed_preflight=False):
     git = ("/usr/bin/git", "-C", config["repository"])
     run(*git, "fetch", "--no-tags", config["remote"], "refs/heads/main", timeout=90)
     run(*git, "merge-base", "--is-ancestor", revision, "FETCH_HEAD")
@@ -126,7 +405,8 @@ def assert_scope(config, revision, previous):
         run(*git, "diff", "--quiet", previous, base, "--", "backend/app", "backend/migrations",
             "frontend/src", "frontend/public")
     paths = run(*git, "diff", "--no-renames", "--name-only", "-z", base, revision).decode().split("\0")[:-1]
-    return application_scope(paths)
+    # This path still requires the pinned V2 check to pass under the lock.
+    return bool(paths) if reviewed_preflight else application_scope(paths)
 
 
 def verify_archive(archive, manifest):
@@ -141,7 +421,8 @@ def verify_archive(archive, manifest):
             if member.name == "manifest.json":
                 require(found is None and member.isfile() and member.size < 128_000, "Bad image archive manifest")
                 stream = bundle.extractfile(member)
-                require(stream is not None, "Missing image archive manifest data")
+                if stream is None:
+                    raise RuntimeError("Missing image archive manifest data")
                 tar_manifest = json.load(stream)
                 found = [tag for image in tar_manifest for tag in (image.get("RepoTags") or [])]
         require(sorted(found or []) == sorted(image["tag"] for image in manifest.values()),
@@ -259,7 +540,8 @@ def smoke(cfg, expected, stable_data=None):
     require(code == b"401", "Anonymous finance request not rejected")
     index = run("/usr/bin/curl", "-fsS", "--max-time", "10", url + "/")
     match = re.search(rb'src="(/assets/[^"]+\.js)"', index)
-    require(match is not None, "No built frontend asset")
+    if match is None:
+        raise RuntimeError("No built frontend asset")
     actual_path = match[1].decode()
     frontend = docker("exec", names["frontend"], "cat", "/usr/share/nginx/html" + actual_path)
     require(run("/usr/bin/curl", "-fsS", "--max-time", "10", url + actual_path) == frontend,
@@ -345,7 +627,7 @@ def check_backup_runtime(directory):
             "Backup runtime is not the root of its own Git checkout")
 
 
-def release(cfg, revision, directory):
+def release(cfg, revision, directory, preflight=None):
     state = Path(cfg["state"])
     active = state / "active.json"
     baseline = read(trusted(active))
@@ -353,14 +635,20 @@ def release(cfg, revision, directory):
     if revision == previous:
         print("Wersja już działa na produkcji.")
         return
-    if not assert_scope(cfg, revision, previous):
+    if not assert_scope(cfg, revision, previous, reviewed_preflight=preflight is not None):
         print("Brak zmian aplikacji. Wdrożenie pominięte.")
         return
     candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
     verify_archive(archive, candidate["images"])
     require(candidate["schema"] == baseline["schema"], "Manual release required for schema change")
+    if preflight:
+        descriptor = read_preflight_descriptor(*preflight)
+        require_external_review(descriptor, revision, candidate)
+        feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
+        require_postflight_tool(descriptor, feature_plan)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
-                      "rollback": previous, "scope": "backend, worker, frontend; no migrations"},
+                      "rollback": previous, "scope": "backend, worker, frontend; no migrations",
+                      "preflight_descriptor_sha256": preflight[1] if preflight else None},
                      indent=2), flush=True)
     require(input("Wpisz pełny SHA, aby zatwierdzić wydanie: ").strip() == revision,
             "Release not approved")
@@ -370,6 +658,12 @@ def release(cfg, revision, directory):
     with Path(cfg["lock"]).open("r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(read(active) == baseline, "Release baseline changed")
+        preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
+        if preflight:
+            descriptor = read_preflight_descriptor(*preflight)
+            require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
+                    "Feature plan changed")
+            require_postflight_tool(descriptor, feature_plan)
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
@@ -378,11 +672,16 @@ def release(cfg, revision, directory):
         images(baseline["images"])
         undo = Path(baseline["override"])
         destination = Path(tempfile.mkdtemp(dir=state, prefix=revision + "-"))
+        if preflight_report is not None:
+            save(destination / "locked-preflight.json", preflight_report)
         next_override = destination / "compose.release.yaml"
         next_override.write_text(app_override(undo.read_text(), previous, candidate))
         before = json.loads(compose(cfg, undo, "config", "--format", "json"))
         after = json.loads(compose(cfg, next_override, "config", "--format", "json"))
         compare_compose(before, after, candidate)
+        if preflight:
+            descriptor = read_preflight_descriptor(*preflight)
+            verify_reviewed_images(descriptor, candidate, after, destination)
         backup = json.loads(run(cfg["backup_restore"], revision, baseline["schema"], str(destination), timeout=720))
         require(DIGEST.fullmatch(backup["snapshot"]) and backup["snapshot"] == backup["restored_snapshot"]
                 and backup["schema"] == baseline["schema"] and backup["ledger_ok"] is True
@@ -407,6 +706,13 @@ def release(cfg, revision, directory):
                                          check=True, timeout=20)
                     require(not re.search(rb"Traceback \(most recent call last\)|\bCRITICAL\b|\bERROR\b",
                                           log.stdout + log.stderr), f"Runtime errors in {service}")
+            if preflight:
+                descriptor = read_preflight_descriptor(*preflight)
+                require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
+                        "Feature plan changed")
+                postflight = run_reviewed_postflight(descriptor, feature_plan, candidate, ci, lock.fileno())
+                save(destination / "postflight.json", postflight)
+                rows = smoke(cfg, candidate["images"], stable)
             require(schema(cfg) == baseline["schema"], "Schema changed during rollout")
             updated = {**baseline, "revision": revision, "images": candidate["images"], "override": str(next_override),
                        "identities": {s: [rows[n]["Id"], rows[n]["Image"]] for s, n in cfg["containers"].items()},
@@ -430,6 +736,12 @@ def release(cfg, revision, directory):
                 "rollback_contract": {"revision": previous, "schema": baseline["schema"], "override": str(undo)},
                 "updated_at_utc": updated["verified"],
             }
+            if preflight_report is not None:
+                meta["locked_preflight_sha256"] = sha(destination / "locked-preflight.json")
+                meta["preflight_descriptor_sha256"] = preflight[1]
+                meta["image_verification_sha256"] = sha(destination / "image-verification.json")
+                meta["feature_plan_sha256"] = descriptor["feature_plan_sha256"]
+                meta["postflight_sha256"] = sha(destination / "postflight.json")
             next_live = live_metadata.parent / f".active-release-{revision}.json"
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)
@@ -449,15 +761,20 @@ def main():
     parser.add_argument("sha", nargs="?")
     parser.add_argument("--config", type=Path, default=Path("/etc/finanse-release/config.json"))
     parser.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
+    parser.add_argument("--preflight-descriptor", type=Path, help="Approved private V2 preflight descriptor")
+    parser.add_argument("--preflight-descriptor-sha256", help="Approved SHA-256 of exact descriptor bytes")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     require(os.geteuid() == 0, "Use root")
     if args.check_backup:
-        require(args.sha is None, "--check-backup does not take a commit SHA")
+        require(args.sha is None and args.preflight_descriptor is None and args.preflight_descriptor_sha256 is None,
+                "--check-backup does not take a commit SHA or preflight descriptor")
     else:
         require(args.sha is not None and SHA.fullmatch(args.sha), "Use a full lowercase commit SHA")
+    require((args.preflight_descriptor is None) == (args.preflight_descriptor_sha256 is None),
+            "Preflight descriptor and SHA-256 must be supplied together")
     cfg = read(trusted(args.config, 0o022))
     backup = trusted(cfg["backup_restore"])
     trusted(backup.parent / "backup-bin/restic")
@@ -467,7 +784,9 @@ def main():
         print("Backup runtime preflight passed.")
         return
     with tempfile.TemporaryDirectory(prefix="finanse-package-") as tmp:
-        release(cfg, args.sha, Path(tmp))
+        preflight = ((args.preflight_descriptor, args.preflight_descriptor_sha256)
+                     if args.preflight_descriptor is not None else None)
+        release(cfg, args.sha, Path(tmp), preflight)
 
 
 if __name__ == "__main__":

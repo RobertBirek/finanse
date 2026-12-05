@@ -1,4 +1,6 @@
 fastapi==0.156.1
+# FastAPI 0.156.1 uses the pre-1.46 OpenTelemetry logs API.
+opentelemetry-api==1.45.3
 starlette==1.9.0
 uvicorn[standard]==0.30.6
 sqlalchemy[asyncio]==2.0.35

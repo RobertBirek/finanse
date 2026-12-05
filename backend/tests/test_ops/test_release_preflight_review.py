@@ -146,6 +146,7 @@ def test_unknown_ops_stays_blocked_without_scope():
 
 @pytest.mark.parametrize("path", [
     "ops/live-production/Dockerfile.vite",
+    "ops/live-production/frontend-watch.sh",
     "ops/live-production/acceptance.compose.yaml",
     "ops/live-production/compose.live.yaml",
     "ops/live-production/nginx.conf",

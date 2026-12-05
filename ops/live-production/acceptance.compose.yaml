@@ -67,9 +67,17 @@ services:
     image: ${TEST_FRONTEND_IMAGE:?}
     volumes:
       - ${LIVE_SOURCE:?}/ops/live-production/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${LIVE_SOURCE:?}/ops/live-production/frontend-watch.sh:/opt/live/frontend-watch.sh:ro
+    command: [/bin/sh, /opt/live/frontend-watch.sh]
+    stop_grace_period: 30s
+    depends_on: [backend, live-vite, caddy]
+    networks: [default, vite, ingress]
+  caddy:
+    image: ${TEST_CADDY_IMAGE:?}
+    volumes:
+      - ${LIVE_SOURCE:?}/backend/tests/test_ops/live-caddy.Caddyfile:/etc/caddy/Caddyfile:ro
     ports: ["127.0.0.1:5179:80"]
-    depends_on: [backend, live-vite]
-    networks: [default, vite]
+    networks: [ingress]
 volumes:
   uploads:
   live-vite-deps:
@@ -77,3 +85,4 @@ networks:
   default: {}
   vite:
     internal: true
+  ingress: {}

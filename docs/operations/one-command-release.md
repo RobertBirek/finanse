@@ -1,5 +1,81 @@
 # Jedno polecenie wydania aplikacji
 
+## Wydanie z osobno przejrzanym zakresem V2
+
+Dla zakresu wymagającego `/deploy` nie wystarcza domyślna klasyfikacja
+kontrolera. Opcja `--preflight-descriptor <plik> --preflight-descriptor-sha256
+<SHA256>` włącza ponowny V2 pod blokadą wdrożenia, przed załadowaniem obrazów,
+kopią lub przełączeniem. Deskryptor jest prywatnym plikiem JSON root 0600
+w katalogach root niedostępnych dla innych. Jego dokładny hash i wszystkie
+wejścia wymagają osobnego przeglądu i akceptacji. Pominięcie jednej z dwóch
+opcji blokuje wydanie. Bez tych opcji obowiązuje dotychczasowa, węższa
+klasyfikacja zwykłych wydań.
+
+Deskryptor zawiera dokładnie pola `python`, `python_sha256`, `bundle`,
+`launcher_sha256`, `bundle_sha256`, `toolchain`, `toolchain_sha256`,
+`approval`, `inventory`, `inventory_sha256`, `scope`, `scope_sha256`,
+`review_report`, `readiness_report`, `repository`, `postgres_service`,
+`external_review`, `external_review_sha256`, `external_report`, `verifier`,
+`verifier_sha256`, `feature_plan`, `feature_plan_sha256`, `postflight_tool`
+i `postflight_tool_sha256`. Ścieżki są
+bezwzględne; pliki uruchamialne i deskryptor muszą mieć zaufanego właściciela
+i uprawnienia. Launcher sprawdza pin pakietu, toolchainu, spisu, dowodu zakresu,
+readiness oraz rzeczywisty receipt akceptacji. Kontroler przekazuje bieżący
+override jako ostatni Compose i weryfikuje schemat, rewizje, obrazy wszystkich
+usług oraz piny raportu. Wynik inny niż `app_only` albo oczekująca migracja
+blokują przełączenie. Nieznana dodatkowa bramka, w tym konieczność przebudowy
+i weryfikacji runtime'u po zmianie zależności backendu, wymaga osobnej procedury.
+
+Po wyrenderowaniu docelowego Compose kontroler uruchamia osobno zaakceptowany,
+przypięty verifier obrazów z rzeczywistymi numerycznymi UID:GID backendu i workera.
+Sprawdza wynik i ID obrazów, użytkowników oraz usunięcie kontenerów próbnych.
+Brak takiego dowodu zatrzymuje wydanie przed kopią i przełączeniem.
+
+`external_review` jest niezależnie zaakceptowanym prywatnym JSON 0600 o polach
+`version` (1), `candidate` (pełny SHA), `inventory_sha256`, `image_ids`
+(backend, worker, frontend), `result` (`accepted_no_open_critical_or_important`)
+i `report_sha256`. Ostatnie pole przypina dokładne bajty `external_report`,
+który opisuje osobny przegląd konfiguracji, w tym sieci i ingressu. Nie twórz
+rekordu akceptacji bez rzeczywistego niezależnego przeglądu. V2 nie sprawdza
+konfiguracji zewnętrznej i zielony wynik nie oznacza gotowości produkcyjnej.
+Właściwe zgody na narzędzia, odczyt, obrazy i wydanie oraz pozostałe bramki
+kopii, próby odtworzenia i rollbacku nadal obowiązują. Zmiana kandydata lub
+wejść unieważnia odpowiednie dowody. Zapisany raport z preflightu jest wiązany
+z metadanymi dopiero po zaliczonym wydaniu.
+
+Plan funkcji i niezależnie przejrzane narzędzie po przełączeniu są obowiązkowe
+dla tej ścieżki. Plan 0600 zawiera dokładnie `version`, `candidate`, `image_ids`,
+`ci_run`, posortowane `changed_paths`, `scope`, `account_email`, `caddy_id`,
+`ingress_network_id`, `ingress_network_name`, `backend_container`, `frontend_container`,
+`browser_image_id`, `synthetic_evidence`,
+`synthetic_evidence_sha256`, `browser_security`, `openssl_sha256`, `docker_sha256`,
+`ca_bundle_sha256` i `review_result`. Obsługiwany zakres
+`reports_ingress_v1` ogranicza zmiany aplikacji do raportów i wskazanych plików
+frontendu ingressu; inne wymagają osobnej procedury. Potwierdzenie przeglądu
+ma wartość `accepted_no_open_critical_or_important` i nie może zostać wystawione
+bez rzeczywistego niezależnego przeglądu. Prywatny dowód syntetyczny wiąże tę
+samą rewizję, obrazy i push CI oraz wyniki testu przeglądarki, unieważnienia
+sesji, jej izolacji i syntetycznego testu ingressu.
+
+Wartość `browser_security` jawnie określa wariant izolacji:
+`container_only_network_none_chromium_sandbox_disabled`. W przeprowadzonych
+próbach sandbox Chromium nie uruchamiał się z powodu ograniczeń hosta; izolację
+zapewniał kontener bez sieci, bez uprawnień, z ograniczonym przekazem. Wariant
+ten wymaga oddzielnej oceny i nie jest równoważny działającemu sandboxowi Chromium.
+
+Kontroler sprawdza pin osobno zaakceptowanego narzędzia poza checkoutem i ID
+osobno zaakceptowanego obrazu przeglądarki. Po przełączeniu, pod tą samą
+blokadą, przekazuje plan narzędziu przez standardowe wejście i akceptuje tylko
+ograniczony wynik związany z tymi samymi obrazami, CI, Caddy i siecią. Wynik
+musi potwierdzać wyrenderowanie raportu, wymagane odczyty, konfigurację ingressu,
+izolację i wyłącznie odczytowy przekaz, sprawdzenie TLS źródła oraz unieważnienie
+krótkiej sesji. Tokeny, adres konta i dane finansowe nie mogą trafić do wyniku.
+Brak narzędzia lub dowodu blokuje wydanie przed przełączeniem; błąd po
+przełączeniu uruchamia zatwierdzony rollback przed publikacją `verified-live`.
+Instalacja narzędzia i obrazu, dostęp do wskazanego konta oraz samo wydanie
+wymagają odpowiednich osobnych zgód. Obecny prototyp testu jest syntetyczny
+i nie stanowi gotowego narzędzia produkcyjnego.
+
 Po zaliczonym pushu do `main` uruchom `finanse-release <pełny SHA>` na VPS.
 Wpisanie pełnego SHA zatwierdza wyświetlone obrazy i powrót do poprzedniego wydania.
 Polecenie zapisuje dowody prywatnie. Komunikat STOP oznacza, że wydanie wymaga
