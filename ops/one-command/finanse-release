@@ -430,8 +430,10 @@ def verify_archive(archive, manifest):
 
 
 def compose(cfg, override, *args, timeout=60):
+    overrides = override if isinstance(override, tuple) else (override,)
     return docker("compose", "-p", cfg["project"], *[arg for p in cfg["compose"] for arg in ("-f", p)],
-                  "-f", str(override), "--env-file", cfg["env_file"], *args, timeout=timeout)
+                  *[arg for p in overrides for arg in ("-f", str(p))],
+                  "--env-file", cfg["env_file"], *args, timeout=timeout)
 
 
 def inspect(*names):
