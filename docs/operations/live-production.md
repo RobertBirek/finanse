@@ -14,8 +14,14 @@ backendu wykonuje jego zwykły kod startowy. Vite udostępnia przeglądarce kod
 `app` tylko do odczytu. Migracje i instalacja zależności pozostają oddzielnymi
 operacjami, wymagającymi zwykłej procedury i osobnych zgód.
 
-Nginx zachowuje dotychczasowe przekazywanie API, adresu klienta i limitów
-uploadu, a pozostałe żądania i WebSocket kieruje do Vite. Vite działa jako
+Nginx przyjmuje wyłącznie host `finanse.birek.online`, przekazuje API i zachowuje
+dotychczasowe limity uploadu, a pozostałe żądania i WebSocket kieruje do Vite.
+Na starcie przypina pojedynczy adres Caddy rozwiązywany w sieci ingress; nagłówki
+adresu i protokołu przyjmuje wyłącznie od tego adresu. Nadzorca sprawdza DNS co
+dwie sekundy i zatrzymuje frontend, jeśli adres się zmieni lub DNS przestanie
+działać; kontener po restarcie przypina adres ponownie. W krótkim okresie do
+wykrycia zmiany obowiązuje poprzedni pin, dlatego zmiany sieci i odtwarzanie
+Caddy wymagają kontrolowanego skoordynowania z frontendem. Vite działa jako
 nieuprzywilejowany użytkownik, w osobnej sieci wewnętrznej bez dostępu do sieci
 bazy i z przypiętymi zależnościami na wolumenie tylko do odczytu. Zmiana
 `package.json` lub `package-lock.json` zatrzymuje Vite: trzeba zbudować i
@@ -81,7 +87,7 @@ wolumenów jako niejawnej części rollbacku aplikacji.
 Do prób używaj tylko obrazów wskazanych w recenzji, bez produkcyjnego pliku env,
 sieci, dokumentów ani wolumenów. Następujące polecenia są przeznaczone dla
 czystego, izolowanego checkoutu; kopiują kod do katalogu tymczasowego. Zastąp
-trzy identyfikatory `sha256:...` pełnymi lokalnymi ID obrazów z recenzji.
+cztery identyfikatory `sha256:...` pełnymi lokalnymi ID obrazów z recenzji.
 
 ```bash
 LIVE_DRILL_DIR=$(mktemp -d /tmp/finanse-live-drill.XXXXXX)
@@ -90,6 +96,8 @@ rsync -a --exclude=node_modules --exclude=dist frontend/ "$LIVE_DRILL_DIR/fronte
 mkdir -p "$LIVE_DRILL_DIR/frontend/node_modules"
 rsync -a --exclude=__pycache__ backend/app backend/migrations backend/alembic.ini "$LIVE_DRILL_DIR/backend/"
 cp -a ops/live-production "$LIVE_DRILL_DIR/ops/"
+mkdir -p "$LIVE_DRILL_DIR/backend/tests/test_ops"
+cp backend/tests/test_ops/live-caddy.Caddyfile "$LIVE_DRILL_DIR/backend/tests/test_ops/"
 LIVE_DRILL_PROJECT="finanse-live-drill-$(basename "$LIVE_DRILL_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]-')"
 TEST_VITE_IMAGE="finanse-live-vite:$LIVE_DRILL_PROJECT"
 docker build -f ops/live-production/Dockerfile.vite -t "$TEST_VITE_IMAGE" .
@@ -97,10 +105,11 @@ export LIVE_SOURCE="$LIVE_DRILL_DIR"
 export TEST_BACKEND_IMAGE='sha256:...'
 export TEST_WORKER_IMAGE='sha256:...'
 export TEST_FRONTEND_IMAGE='sha256:...'
+export TEST_CADDY_IMAGE='sha256:...'
 export TEST_VITE_IMAGE
 docker compose -p "$LIVE_DRILL_PROJECT" -f ops/live-production/acceptance.compose.yaml up -d --wait postgres redis
 docker compose -p "$LIVE_DRILL_PROJECT" -f ops/live-production/acceptance.compose.yaml run --rm --no-deps backend alembic upgrade head
-docker compose -p "$LIVE_DRILL_PROJECT" -f ops/live-production/acceptance.compose.yaml up -d backend worker live-vite frontend
+docker compose -p "$LIVE_DRILL_PROJECT" -f ops/live-production/acceptance.compose.yaml up -d backend worker live-vite caddy frontend
 ```
 
 Port `127.0.0.1:5179` należy zwolnić przed próbą. Polecenie migracji dotyczy

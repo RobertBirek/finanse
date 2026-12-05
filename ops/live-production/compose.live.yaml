@@ -19,6 +19,9 @@ services:
   frontend:
     volumes:
       - /opt/finanse/ops/live-production/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /opt/finanse/ops/live-production/frontend-watch.sh:/opt/live/frontend-watch.sh:ro
+    command: [/bin/sh, /opt/live/frontend-watch.sh]
+    stop_grace_period: 30s
     depends_on:
       live-vite:
         condition: service_started
