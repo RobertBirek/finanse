@@ -536,31 +536,30 @@ def schema(cfg):
 
 
 def worker_in_progress(cfg):
-    raw = docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw",
-                 "--scan", "--pattern", "arq:in-progress:*")
+    # redis-cli normally exits zero even after a Redis command error.
+    # -e plus explicit output checks prevents treating errors as no work.
+    command = ("exec", cfg["containers"]["redis"], "redis-cli", "-e", "--raw")
+    raw = docker(*command, "--scan", "--pattern", "arq:in-progress:*", timeout=15)
     for key in raw.decode().splitlines():
+        require(key.startswith("arq:in-progress:"), "Invalid Redis lease response")
         # ARQ retains a short lease for completed cron jobs to deduplicate
         # scheduling. A real claimed job is still a member of its queue.
         if not key.startswith("arq:in-progress:cron:"):
             return True
         job_id = key.removeprefix("arq:in-progress:")
-        score = docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw",
-                       "ZSCORE", "arq:queue", job_id)
-        if score.strip():
+        score = docker(*command, "ZSCORE", "arq:queue", job_id, timeout=5).strip()
+        require(not score or re.fullmatch(rb"-?\d+(?:\.\d+)?", score),
+                "Invalid Redis queue response")
+        if score:
             return True
     return False
 
 
-def worker_logs(name):
-    result = subprocess.run(["/usr/bin/docker", "logs", "--tail", "100", name],
+def worker_logs(name, since):
+    result = subprocess.run(["/usr/bin/docker", "logs", "--since", since, "--tail", "100", name],
                             env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             check=True, timeout=15)
     return result.stdout.splitlines()
-
-
-def require_drainable_worker(cfg):
-    name = cfg["containers"]["worker"]
-    require_worker_graceful_stop(cfg)
 
 
 # One-time bridge for the old image. Do not infer this setting from arbitrary
@@ -594,16 +593,15 @@ def drain_worker(cfg, override):
     name = cfg["containers"]["worker"]
     worker, = inspect(name)
     if worker["State"]["Running"]:
-        require_drainable_worker(cfg)
-        logs_before = worker_logs(name)
+        require_worker_graceful_stop(cfg)
+        started = dt.datetime.now(dt.UTC).isoformat()
         compose(cfg, override, "stop", "-t", "125", "worker", timeout=140)
         stopped, = inspect(name)
-        logs_after = worker_logs(name)
+        logs_after = worker_logs(name, started)
         require(stopped["Id"] == worker["Id"] and not stopped["State"]["Running"]
                 and stopped["State"]["ExitCode"] == 0, "Worker did not stop gracefully")
-        completion = [line for line in logs_after
-                      if re.search(rb"wait complete .* 0 ongoing to cancel", line)]
-        require(completion and completion[-1] not in logs_before,
+        completion = [line for line in logs_after if b"wait complete" in line]
+        require(completion and re.search(rb"wait complete .* 0 ongoing to cancel", completion[-1]),
                 "Worker did not confirm that all active jobs completed")
     require(not worker_in_progress(cfg), "Worker still has active jobs")
 
@@ -894,7 +892,7 @@ def release(cfg, revision, directory, preflight=None):
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
-        require_drainable_worker(cfg)
+        require_worker_graceful_stop(cfg)
         docker("load", "-i", str(archive), timeout=180)
         images(candidate["images"])
         images(baseline["images"])

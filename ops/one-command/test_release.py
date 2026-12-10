@@ -396,7 +396,7 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "require_postflight_tool"),
                   patch.object(release, "run_locked_preflight", return_value={}),
                   patch.object(release, "production_matches"), patch.object(release, "schema", return_value="schema1"),
-                  patch.object(release, "check_backup_runtime"), patch.object(release, "require_drainable_worker"),
+                  patch.object(release, "check_backup_runtime"), patch.object(release, "require_worker_graceful_stop"),
                             patch.object(release, "docker"),
                   patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
                   patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
@@ -443,7 +443,7 @@ class ReleaseTests(unittest.TestCase):
                             patch.object(release, "run_locked_preflight", return_value={}),
                             patch.object(release, "production_matches", return_value={}),
                             patch.object(release, "schema", return_value="schema1"),
-                            patch.object(release, "check_backup_runtime"), patch.object(release, "require_drainable_worker"),
+                            patch.object(release, "check_backup_runtime"), patch.object(release, "require_worker_graceful_stop"),
                             patch.object(release, "docker"),
                             patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
                             patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
@@ -516,14 +516,24 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(release.worker_in_progress(cfg))
             self.assertTrue(release.worker_in_progress(cfg))
 
+    def test_worker_lease_probe_rejects_invalid_redis_responses(self):
+        cfg = {"containers": {"redis": "redis"}}
+        with patch.object(release, "docker", return_value=b"ERR probe failed\n"):
+            with self.assertRaisesRegex(RuntimeError, "Invalid Redis lease response"):
+                release.worker_in_progress(cfg)
+        with patch.object(release, "docker",
+                          side_effect=[b"arq:in-progress:cron:dispatch:123\n", b"WRONGTYPE\n"]):
+            with self.assertRaisesRegex(RuntimeError, "Invalid Redis queue response"):
+                release.worker_in_progress(cfg)
+
     def test_worker_drain_rejects_cancelled_jobs(self):
         cfg = {"containers": {"worker": "worker", "redis": "redis"}}
         states = [[{"Id": "id", "State": {"Running": True}}],
                   [{"Id": "id", "State": {"Running": False, "ExitCode": 0}}]]
         with (patch.object(release, "inspect", side_effect=states),
-              patch.object(release, "require_drainable_worker"),
+              patch.object(release, "require_worker_graceful_stop"),
               patch.object(release, "worker_logs",
-                           side_effect=[[], [b"wait complete 1 ongoing to cancel"]]),
+                           return_value=[b"wait complete 1 ongoing to cancel"]),
               patch.object(release, "compose") as compose):
             with self.assertRaisesRegex(RuntimeError, "all active jobs completed"):
                 release.drain_worker(cfg, "/override")
