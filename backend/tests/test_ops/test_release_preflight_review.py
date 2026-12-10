@@ -153,6 +153,7 @@ def test_unknown_ops_stays_blocked_without_scope():
     "ops/live-production/vite-supervisor.cjs",
     "ops/live-production/worker.py",
     "ops/one-command/backup-restore",
+    "ops/restore-verify.sh",
     "ops/one-command/finanse-release",
     "ops/one-command/test_release.py",
 ])
