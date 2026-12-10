@@ -97,6 +97,23 @@ zatrzymanie ARQ. Sprawdza także aktywne zadania cykliczne. Worker z wcześniejs
 wydania, który nie obsługuje tego protokołu, wymaga osobnego przejścia przez
 `/deploy`; kontroler zatrzyma się przed backupem i przełączeniem.
 
+Dla starszego obrazu z ARQ obsługującym `job_completion_wait` przygotuj
+jednorazowy override wyłącznie workera. Zachowaj dokładny obraz, UID:GID,
+środowisko, sieci, mounty i pozostałe ustawienia. W przypiętym poleceniu
+startowym zastosuj te same `WorkerSettings` i ustaw okno łagodnego
+zatrzymania przed wywołaniem `arq.worker.run_worker`. Zmianę polecenia
+traktuj jako zmianę konfiguracji w `/deploy`, z osobnym planem powrotu.
+
+Pierwsze zatrzymanie dotyczy nadal starego procesu. Przed nim wymagane są
+blokada wdrożenia, zatrzymanie dopływu pracy i potwierdzony brak pracy
+aktywnej lub możliwości jej rozpoczęcia. Sam pusty wynik skanowania Redis
+nie wystarcza, bo działający worker może uruchomić zadanie cykliczne.
+Jeśli nie ma udowodnionej procedury odgrodzenia starego procesu, zatrzymaj
+operację. Po zmianie sprawdź start workera i zapisz zweryfikowany stan Compose
+oraz nowe ID kontenera przed zwykłym wydaniem. Próba syntetyczna potwierdziła
+dokończenie aktywnego zadania po TERM z włączonym ustawieniem w starym obrazie
+`8645372`; nie dowodzi bezpiecznego zatrzymania procesu uruchomionego bez niego.
+
 Dziennik `pending-release.json` powstaje przed zatrzymaniem workera.
 Po przerwaniu operacji pod blokadą uruchom `finanse-release --recover`.
 Przy poprzednich aktywnych metadanych narzędzie odtwarza poprzednie obrazy

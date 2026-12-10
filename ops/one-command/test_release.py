@@ -491,6 +491,13 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.read(root / "active.json"), verified)
             self.assertFalse(journal.exists())
 
+    def test_legacy_worker_reports_the_initial_transition(self):
+        cfg = {"containers": {"worker": "worker"}}
+        with patch.object(release, "docker", return_value=b"0\n") as docker:
+            with self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition"):
+                release.require_worker_graceful_stop(cfg)
+        self.assertEqual(docker.call_args.args[:4], ("exec", "worker", "python", "-B"))
+
     def test_worker_drain_rejects_cancelled_jobs(self):
         cfg = {"containers": {"worker": "worker", "redis": "redis"}}
         states = [[{"Id": "id", "State": {"Running": True}}],

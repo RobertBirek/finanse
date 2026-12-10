@@ -551,10 +551,18 @@ def worker_logs(name):
 def require_drainable_worker(cfg):
     name = cfg["containers"]["worker"]
     require(not worker_in_progress(cfg), "Worker has active jobs; retry after they finish")
-    # Do not stop a legacy worker that would immediately cancel active jobs.
-    docker("exec", name, "python", "-c",
-           "from app.worker import WorkerSettings; assert WorkerSettings.job_completion_wait > 0",
-           timeout=15)
+    require_worker_graceful_stop(cfg)
+
+
+def require_worker_graceful_stop(cfg):
+    name = cfg["containers"]["worker"]
+    # This probes the worker settings of the running image without starting ARQ.
+    result = docker("exec", name, "python", "-B", "-c",
+                    "from app.worker import WorkerSettings; "
+                    "print(int(getattr(WorkerSettings, 'job_completion_wait', 0) > 0))",
+                    timeout=15)
+    require(result.strip() == b"1",
+            "Running worker requires a one-time graceful-stop transition via /deploy")
 
 
 def drain_worker(cfg, override):
@@ -1015,10 +1023,17 @@ def plan_release(cfg, revision, directory, preflight=None):
             if "rebuild_and_verify_runtime" in report["required_gates"] or "restore_runtime_manifest" in desc:
                 require_restore_runtime(desc, revision, cfg["repository"])
 
+    def inspect_worker_under_lock():
+        with Path(cfg["lock"]).open("r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(read(Path(cfg["state"]) / "active.json") == baseline, "Release baseline changed")
+            require_worker_graceful_stop(cfg)
+
     for check in (
         lambda: require_external_review(desc, revision, candidate),
         lambda: require_postflight_tool(desc, require_feature_plan(cfg, desc, revision, baseline, candidate, ci)),
         inspect_under_lock,
+        inspect_worker_under_lock,
     ):
         try:
             check()
