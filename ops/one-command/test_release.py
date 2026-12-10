@@ -493,10 +493,21 @@ class ReleaseTests(unittest.TestCase):
 
     def test_legacy_worker_reports_the_initial_transition(self):
         cfg = {"containers": {"worker": "worker"}}
-        with patch.object(release, "docker", return_value=b"0\n") as docker:
+        with (patch.object(release, "docker", return_value=b"0\n") as docker,
+              patch.object(release, "inspect", return_value=[{"Config": {"Cmd": ["arq"]}}])):
             with self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition"):
                 release.require_worker_graceful_stop(cfg)
         self.assertEqual(docker.call_args.args[:4], ("exec", "worker", "python", "-B"))
+
+    def test_worker_bridge_requires_the_exact_start_command(self):
+        cfg = {"containers": {"worker": "worker"}}
+        config = {"Cmd": release.WORKER_BRIDGE_COMMAND, "Entrypoint": None}
+        with (patch.object(release, "docker", return_value=b"0\n"),
+              patch.object(release, "inspect", return_value=[{"Config": config}])):
+            release.require_worker_graceful_stop(cfg)
+            config["Entrypoint"] = ["/bin/sh", "-c"]
+            with self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition"):
+                release.require_worker_graceful_stop(cfg)
 
     def test_worker_drain_rejects_cancelled_jobs(self):
         cfg = {"containers": {"worker": "worker", "redis": "redis"}}

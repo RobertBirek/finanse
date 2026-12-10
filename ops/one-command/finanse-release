@@ -554,6 +554,17 @@ def require_drainable_worker(cfg):
     require_worker_graceful_stop(cfg)
 
 
+# One-time bridge for the old image. Do not infer this setting from arbitrary
+# shell commands or from a new interpreter importing the old module.
+WORKER_BRIDGE_COMMAND = [
+    "python", "-c",
+    "from app.worker import WorkerSettings; "
+    "from arq.cli import cli; "
+    "WorkerSettings.job_completion_wait = 120; "
+    "cli(['app.worker.WorkerSettings'])",
+]
+
+
 def require_worker_graceful_stop(cfg):
     name = cfg["containers"]["worker"]
     # This probes the worker settings of the running image without starting ARQ.
@@ -561,7 +572,11 @@ def require_worker_graceful_stop(cfg):
                     "from app.worker import WorkerSettings; "
                     "print(int(getattr(WorkerSettings, 'job_completion_wait', 0) > 0))",
                     timeout=15)
-    require(result.strip() == b"1",
+    if result.strip() == b"1":
+        return
+    worker, = inspect(name)
+    require(result.strip() == b"0" and worker["Config"]["Cmd"] == WORKER_BRIDGE_COMMAND
+            and not worker["Config"]["Entrypoint"],
             "Running worker requires a one-time graceful-stop transition via /deploy")
 
 

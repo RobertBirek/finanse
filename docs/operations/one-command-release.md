@@ -100,9 +100,11 @@ wydania, który nie obsługuje tego protokołu, wymaga osobnego przejścia przez
 Dla starszego obrazu z ARQ obsługującym `job_completion_wait` przygotuj
 jednorazowy override wyłącznie workera. Zachowaj dokładny obraz, UID:GID,
 środowisko, sieci, mounty i pozostałe ustawienia. W przypiętym poleceniu
-startowym zastosuj te same `WorkerSettings` i ustaw okno łagodnego
-zatrzymania przed wywołaniem `arq.worker.run_worker`. Zmianę polecenia
-traktuj jako zmianę konfiguracji w `/deploy`, z osobnym planem powrotu.
+startowym zastosuj dokładną listę argumentów `WORKER_BRIDGE_COMMAND`
+z kontrolera (bez dodatkowego entrypointu). Zachowuje ona standardowy CLI
+ARQ i ustawia okno łagodnego zatrzymania na 120 sekund. Kontroler rozpoznaje
+wyłącznie tę dokładną konfigurację. Zmianę polecenia traktuj jako zmianę
+konfiguracji w `/deploy`, z osobnym planem powrotu.
 
 Pierwsze zatrzymanie dotyczy nadal starego procesu. Przed nim wymagane są
 blokada wdrożenia, zatrzymanie dopływu pracy i potwierdzony brak pracy
