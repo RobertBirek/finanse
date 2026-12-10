@@ -66,6 +66,8 @@ def run_verified_backup(
     migration runner. The caller must keep lock_fd open through the migration.
     Failure or invalid evidence after start is uncertain: descendants may still
     be running, so the caller must retain the lock and fence until investigated.
+    A surviving process in the backup process group also makes the outcome
+    uncertain. A process that leaves this group requires separate containment.
     """
     if (
         not executable.is_absolute()
@@ -93,7 +95,7 @@ def run_verified_backup(
         tempfile.TemporaryFile(dir=evidence) as stderr,
     ):
         try:
-            result = subprocess.run(
+            process = subprocess.Popen(
                 [str(executable), revision, schema, str(evidence), str(lock_fd)],
                 pass_fds=(lock_fd,),
                 env={
@@ -103,15 +105,32 @@ def run_verified_backup(
                 },
                 stdout=stdout,
                 stderr=stderr,
-                timeout=timeout,
-                check=False,
+                start_new_session=True,
             )
+            try:
+                returncode = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
         except subprocess.TimeoutExpired:
             raise BackupOutcomeUnknown(
                 "Backup timed out; retain lock and investigate"
             ) from None
-        if result.returncode != 0:
+        if returncode != 0:
             raise BackupOutcomeUnknown("Backup failed; retain lock and investigate")
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            pass
+        except OSError as error:
+            raise BackupOutcomeUnknown(
+                "Cannot establish backup process group state; retain lock and investigate"
+            ) from error
+        else:
+            raise BackupOutcomeUnknown(
+                "Backup process group is still alive; retain lock and investigate"
+            )
         stdout.seek(0)
         raw_result = stdout.read(16385)
     if len(raw_result) > 16384:

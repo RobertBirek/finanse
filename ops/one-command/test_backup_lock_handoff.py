@@ -148,6 +148,43 @@ class BackupLockHandoffTests(unittest.TestCase):
                 lock_path=self.lock,
             )
 
+    def test_successful_parent_with_live_child_is_uncertain(self):
+        fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        child_pid = self.root / "child.pid"
+        response = {
+            "snapshot": "a" * 64,
+            "restored_snapshot": "a" * 64,
+            "schema": "schema",
+            "ledger_ok": True,
+            "retention_ok": True,
+        }
+        helper = self.root / "backup-with-child"
+        helper.write_text(
+            "#!/usr/bin/python3\nimport subprocess\nfrom pathlib import Path\n"
+            "child = subprocess.Popen(['/usr/bin/python3', '-c', 'import time; time.sleep(60)'])\n"
+            f"Path({str(child_pid)!r}).write_text(str(child.pid))\n"
+            f"print({json.dumps(json.dumps(response))})\n"
+        )
+        helper.chmod(0o700)
+        try:
+            with self.assertRaisesRegex(BackupOutcomeUnknown, "group is still alive"):
+                run_verified_backup(
+                    helper,
+                    "a" * 40,
+                    "schema",
+                    self.root,
+                    lock_fd=fd,
+                    lock_path=self.lock,
+                )
+            self.assertFalse(self.lock_is_available_to_another_process())
+        finally:
+            if child_pid.exists():
+                try:
+                    os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_timeout_reports_uncertainty_and_parent_retains_lock(self):
         fd = os.open(self.lock, os.O_RDWR)
         self.addCleanup(os.close, fd)
