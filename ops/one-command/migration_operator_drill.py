@@ -252,6 +252,7 @@ def drill(interrupt):
                     verify_initial_preflight=lambda: None,
                     verify_locked_preflight=lambda: None,
                     fence_and_drain=lambda: None,
+                    verify_backup_quiescent=lambda: True,
                     verify_fence_and_backup_binding=verify_synthetic_fenced_backup,
                     inhibit_restore=inhibitor.ensure,
                     prepare_restore_runtime=runtime,

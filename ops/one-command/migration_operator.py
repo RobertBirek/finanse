@@ -422,6 +422,7 @@ def run_prepared_migration(
     verify_initial_preflight: Callable[[], None],
     verify_locked_preflight: Callable[[], None],
     fence_and_drain: Callable[[], None],
+    verify_backup_quiescent: Callable[[], bool],
     verify_fence_and_backup_binding: Callable[[dict], None],
     inhibit_restore: Callable[[], None],
     prepare_restore_runtime: Callable[[str, dict], None],
@@ -434,6 +435,9 @@ def run_prepared_migration(
     stay owned by the caller on every outcome; an uncertain backup or migrator
     must keep its locks and fence until investigated. Publishing release metadata
     and opening the fence are deliberately outside this uninstalled prototype.
+    The caller must implement backup quiescence for all descendants and
+    daemon-side work, including uncertain requests. The process-group probe
+    alone is insufficient. Failure keeps the caller's locks and fence in place.
     The post-backup gate must verify the fence and backup binding; it is not a
     replay of the V2 preflight against an inventory of services now stopped.
     """
@@ -457,6 +461,12 @@ def run_prepared_migration(
         lock_fd=backup_lock_fd,
         lock_path=backup_lock_path,
     )
+    try:
+        quiescent = verify_backup_quiescent()
+    except Exception as error:
+        raise BackupOutcomeUnknown("Cannot verify backup quiescence") from error
+    if quiescent is not True:
+        raise BackupOutcomeUnknown("Backup quiescence is not confirmed")
     verify_fence_and_backup_binding(backup)
     run_migration_phase(
         release,

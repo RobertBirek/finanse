@@ -278,6 +278,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
+                    verify_backup_quiescent=Mock(return_value=True),
                     verify_fence_and_backup_binding=preflight,
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
@@ -318,6 +319,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
+                    verify_backup_quiescent=Mock(return_value=True),
                     verify_fence_and_backup_binding=Mock(),
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
@@ -361,6 +363,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=fence,
+                    verify_backup_quiescent=Mock(return_value=True),
                     verify_fence_and_backup_binding=preflight,
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
@@ -408,11 +411,60 @@ class BackupLockHandoffTests(unittest.TestCase):
                     verify_initial_preflight=Mock(),
                     verify_locked_preflight=Mock(),
                     fence_and_drain=Mock(),
+                    verify_backup_quiescent=Mock(return_value=True),
                     verify_fence_and_backup_binding=binding,
                     inhibit_restore=Mock(),
                     prepare_restore_runtime=Mock(),
                     fence_application=Mock(),
                 )
+            binding.assert_not_called()
+            migrate.assert_not_called()
+        self.assertFalse(self.lock_is_available_to_another_process())
+        self.assertNotEqual(
+            subprocess.run(
+                ["flock", "-n", str(deploy), "true"], capture_output=True, check=False
+            ).returncode,
+            0,
+        )
+
+    def test_unconfirmed_backup_quiescence_blocks_migration_and_retains_locks(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        binding, fence = Mock(), Mock()
+        with (
+            patch("migration_operator.run_verified_backup", return_value={}),
+            patch("migration_operator.run_migration_phase") as migrate,
+        ):
+            with self.assertRaisesRegex(BackupOutcomeUnknown, "quiescence"):
+                run_prepared_migration(
+                    release,
+                    Mock(),
+                    {},
+                    {},
+                    {},
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy,
+                    backup_lock_fd=backup_fd,
+                    backup_lock_path=self.lock,
+                    backup_executable=self.root / "backup",
+                    evidence_directory=self.root,
+                    retained_migrators={},
+                    verify_approval=Mock(),
+                    verify_initial_preflight=Mock(),
+                    verify_locked_preflight=Mock(),
+                    fence_and_drain=fence,
+                    verify_backup_quiescent=lambda: False,
+                    verify_fence_and_backup_binding=binding,
+                    inhibit_restore=Mock(),
+                    prepare_restore_runtime=Mock(),
+                    fence_application=Mock(),
+                )
+            fence.assert_called_once()
             binding.assert_not_called()
             migrate.assert_not_called()
         self.assertFalse(self.lock_is_available_to_another_process())
@@ -462,6 +514,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                                 verify_initial_preflight=initial,
                                 verify_locked_preflight=locked,
                                 fence_and_drain=fence,
+                                verify_backup_quiescent=Mock(return_value=True),
                                 verify_fence_and_backup_binding=Mock(),
                                 inhibit_restore=Mock(),
                                 prepare_restore_runtime=Mock(),
@@ -519,6 +572,9 @@ class BackupLockHandoffTests(unittest.TestCase):
                 verify_initial_preflight=lambda: events.append("initial_preflight"),
                 verify_locked_preflight=verify_locked,
                 fence_and_drain=lambda: events.append("fence"),
+                verify_backup_quiescent=lambda: (
+                    events.append("backup_quiescent") or True
+                ),
                 verify_fence_and_backup_binding=lambda backup: events.append(
                     "fenced_backup" if backup is evidence else "wrong_backup"
                 ),
@@ -537,6 +593,7 @@ class BackupLockHandoffTests(unittest.TestCase):
                 "locked_preflight",
                 "fence",
                 "backup",
+                "backup_quiescent",
                 "fenced_backup",
                 "migration",
                 "runtime",
