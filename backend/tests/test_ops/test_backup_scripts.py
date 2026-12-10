@@ -384,6 +384,8 @@ def test_restore_script_verifies_snapshot_before_database_or_upload_changes():
     assert 'manifest_alembic_revision="$(manifest_field "alembic_revision")"' in content
     assert '[[ "$restored_alembic_revision" == "$manifest_alembic_revision" ]]' in content
     assert 'env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$async_database_url"' in content
+    assert 'PYTHONDONTWRITEBYTECODE=1 \\' in content
+    assert 'PYTHONDONTWRITEBYTECODE=1 "$repo_root/backend/.venv/bin/alembic" heads' in content
     assert '"$repo_root/backend/.venv/bin/alembic" upgrade head' in content
     assert '[[ "$upgraded_alembic_revision" == "$current_alembic_revision" ]]' in content
     assert content.index(

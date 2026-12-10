@@ -138,10 +138,11 @@ printf '%s\n' "Applying migrations"
 (
     cd "$repo_root/backend"
     env -i PATH="$PATH" HOME="${HOME:-/tmp}" DATABASE_URL="$async_database_url" \
+        PYTHONDONTWRITEBYTECODE=1 \
         "$repo_root/backend/.venv/bin/alembic" upgrade head
 )
 
-mapfile -t alembic_heads < <(cd "$repo_root/backend" && "$repo_root/backend/.venv/bin/alembic" heads)
+mapfile -t alembic_heads < <(cd "$repo_root/backend" && PYTHONDONTWRITEBYTECODE=1 "$repo_root/backend/.venv/bin/alembic" heads)
 [[ ${#alembic_heads[@]} -eq 1 ]] || fail "Repository must have exactly one Alembic head."
 current_alembic_revision="$(cut -d ' ' -f 1 <<<"${alembic_heads[0]}")"
 upgraded_alembic_revision="$(PGHOST="$pg_host" PGPORT="$pg_port" PGUSER="$pg_user" PGDATABASE="$pg_database" PGPASSFILE="$PGPASSFILE" \
