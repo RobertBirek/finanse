@@ -178,7 +178,9 @@ def test_timeout_mutation_cleanup_and_secret_canaries_do_not_emit_success(scenar
         "mutation": "snapshot_input_changed",
         "cleanup": "snapshot_cleanup_failed",
     }[kind]
-    assert value["reason_codes"] == [expected]
+    assert value["reason_codes"] == (
+        [expected, "timeout_stage_compose_compose"] if kind == "timeout" else [expected]
+    )
     assert value["candidate"] is None
     if kind != "cleanup":
         assert list(scenario.scratch.iterdir()) == []

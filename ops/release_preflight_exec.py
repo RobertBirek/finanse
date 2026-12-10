@@ -345,7 +345,24 @@ class ReadOnlyRunner:
             "DOCKER_HOST": SOCKET,
             "DOCKER_CONFIG": "/nonexistent",
         }
-        output = self._capture(command, env)
+        try:
+            output = self._capture(command, env)
+        except PreflightInputError as error:
+            if error.code == "tool_timeout":
+                # Only fixed labels may leave the checker: argv and tool output
+                # can contain private paths, identifiers, or other data.
+                if argv[0] == "git":
+                    stage, tool = "source", "git"
+                elif argv == self.pg_argv:
+                    stage, tool = "schema", "docker"
+                elif argv[0] == "docker":
+                    stage, tool = "runtime_inspection", "docker"
+                else:
+                    stage, tool = "compose", "compose"
+                raise PreflightInputError(
+                    error.code, f"timeout_stage_{stage}_{tool}"
+                ) from None
+            raise
         self.verifier(pin)
         return output
 
