@@ -127,7 +127,7 @@ class BackupLockHandoffTests(unittest.TestCase):
         helper.write_text(
             f"#!/usr/bin/python3\nprint({json.dumps(json.dumps(response))})\n"
         )
-        with self.assertRaisesRegex(RuntimeError, "evidence is invalid"):
+        with self.assertRaisesRegex(BackupOutcomeUnknown, "evidence is invalid"):
             run_verified_backup(
                 helper, "a" * 40, "schema", self.root, lock_fd=fd, lock_path=self.lock
             )
@@ -331,6 +331,52 @@ class BackupLockHandoffTests(unittest.TestCase):
                 )
             fence.assert_called_once()
             preflight.assert_not_called()
+            migrate.assert_not_called()
+        self.assertFalse(self.lock_is_available_to_another_process())
+        self.assertNotEqual(
+            subprocess.run(
+                ["flock", "-n", str(deploy), "true"], capture_output=True, check=False
+            ).returncode,
+            0,
+        )
+
+    def test_invalid_backup_output_keeps_both_locks_and_stops_migration(self):
+        backup_fd = os.open(self.lock, os.O_RDWR)
+        self.addCleanup(os.close, backup_fd)
+        deploy = self.root / "deploy.lock"
+        deploy.touch(mode=0o600)
+        deploy_fd = os.open(deploy, os.O_RDWR)
+        self.addCleanup(os.close, deploy_fd)
+        helper = self.root / "invalid-backup"
+        helper.write_text("#!/usr/bin/python3\nprint('not json')\n")
+        helper.chmod(0o700)
+        release = MigrationRelease("old", "new", "1" * 40, "2" * 40, "3" * 40)
+        binding = Mock()
+        with patch("migration_operator.run_migration_phase") as migrate:
+            with self.assertRaises(BackupOutcomeUnknown):
+                run_prepared_migration(
+                    release,
+                    Mock(),
+                    {},
+                    {},
+                    {},
+                    deploy_lock_fd=deploy_fd,
+                    deploy_lock_path=deploy,
+                    backup_lock_fd=backup_fd,
+                    backup_lock_path=self.lock,
+                    backup_executable=helper,
+                    evidence_directory=self.root,
+                    retained_migrators={},
+                    verify_approval=Mock(),
+                    verify_initial_preflight=Mock(),
+                    verify_locked_preflight=Mock(),
+                    fence_and_drain=Mock(),
+                    verify_fence_and_backup_binding=binding,
+                    inhibit_restore=Mock(),
+                    prepare_restore_runtime=Mock(),
+                    fence_application=Mock(),
+                )
+            binding.assert_not_called()
             migrate.assert_not_called()
         self.assertFalse(self.lock_is_available_to_another_process())
         self.assertNotEqual(

@@ -30,7 +30,7 @@ class Controller(Protocol):
 
 
 class BackupOutcomeUnknown(RuntimeError):
-    """The backup timed out; descendants may still run and need investigation."""
+    """A started backup did not produce trustworthy evidence; retain the fence."""
 
 
 def hold_approved_lock(fd: int, path: Path) -> None:
@@ -64,8 +64,8 @@ def run_verified_backup(
     The caller owns both release locks, approves the inputs and fences writers.
     This validates the helper's result; it is not an approval or a standalone
     migration runner. The caller must keep lock_fd open through the migration.
-    A timeout is uncertain: descendants may still be running, so the caller
-    must retain the lock and fence until their termination is established.
+    Failure or invalid evidence after start is uncertain: descendants may still
+    be running, so the caller must retain the lock and fence until investigated.
     """
     if (
         not executable.is_absolute()
@@ -115,11 +115,15 @@ def run_verified_backup(
         stdout.seek(0)
         raw_result = stdout.read(16385)
     if len(raw_result) > 16384:
-        raise RuntimeError("Invalid backup evidence")
+        raise BackupOutcomeUnknown(
+            "Invalid backup evidence; retain lock and investigate"
+        )
     try:
         backup = json.loads(raw_result)
     except (ValueError, UnicodeError) as error:
-        raise RuntimeError("Invalid backup evidence") from error
+        raise BackupOutcomeUnknown(
+            "Invalid backup evidence; retain lock and investigate"
+        ) from error
     if (
         not isinstance(backup, dict)
         or set(backup)
@@ -131,7 +135,9 @@ def run_verified_backup(
         or backup["ledger_ok"] is not True
         or backup["retention_ok"] is not True
     ):
-        raise RuntimeError("Backup or isolated restore evidence is invalid")
+        raise BackupOutcomeUnknown(
+            "Backup or isolated restore evidence is invalid; retain lock and investigate"
+        )
     return backup
 
 
