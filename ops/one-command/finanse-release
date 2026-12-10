@@ -538,7 +538,17 @@ def schema(cfg):
 def worker_in_progress(cfg):
     raw = docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw",
                  "--scan", "--pattern", "arq:in-progress:*")
-    return any(raw.decode().splitlines())
+    for key in raw.decode().splitlines():
+        # ARQ retains a short lease for completed cron jobs to deduplicate
+        # scheduling. A real claimed job is still a member of its queue.
+        if not key.startswith("arq:in-progress:cron:"):
+            return True
+        job_id = key.removeprefix("arq:in-progress:")
+        score = docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw",
+                       "ZSCORE", "arq:queue", job_id)
+        if score.strip():
+            return True
+    return False
 
 
 def worker_logs(name):
@@ -550,7 +560,6 @@ def worker_logs(name):
 
 def require_drainable_worker(cfg):
     name = cfg["containers"]["worker"]
-    require(not worker_in_progress(cfg), "Worker has active jobs; retry after they finish")
     require_worker_graceful_stop(cfg)
 
 

@@ -509,6 +509,13 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition"):
                 release.require_worker_graceful_stop(cfg)
 
+    def test_worker_lease_distinguishes_retained_and_running_cron(self):
+        cfg = {"containers": {"redis": "redis"}}
+        lease = b"arq:in-progress:cron:dispatch:123\n"
+        with patch.object(release, "docker", side_effect=[lease, b"\n", lease, b"123\n"]):
+            self.assertFalse(release.worker_in_progress(cfg))
+            self.assertTrue(release.worker_in_progress(cfg))
+
     def test_worker_drain_rejects_cancelled_jobs(self):
         cfg = {"containers": {"worker": "worker", "redis": "redis"}}
         states = [[{"Id": "id", "State": {"Running": True}}],
