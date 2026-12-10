@@ -6,7 +6,7 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -539,6 +539,14 @@ def main(
         decision = classify(facts)
     except PreflightInputError as error:
         decision = blocked(error.code)
+        timeout_diagnostics = {
+            "timeout_stage_source_git",
+            "timeout_stage_schema_docker",
+            "timeout_stage_runtime_inspection_docker",
+            "timeout_stage_compose_compose",
+        }
+        if error.code == "tool_timeout" and error.diagnostic in timeout_diagnostics:
+            decision = replace(decision, reason_codes=(error.code, error.diagnostic))
     except (
         OSError,
         ValueError,
