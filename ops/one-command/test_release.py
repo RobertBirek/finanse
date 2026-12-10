@@ -24,6 +24,64 @@ GATES = ["external_configuration_scope_review", "approval", "ci_build", "verify_
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_plan_reports_legacy_scope_before_any_runtime_operation(self):
+        previous, candidate = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "head", "images": {}}
+        metadata = {"revision": candidate, "schema": "head", "images": {"frontend": {"id": "test"}}}
+        config = {"state": "/state", "github": "repo", "github_token_file": "/token"}
+        with (patch.object(release, "trusted", side_effect=Path),
+              patch.object(release, "sha", return_value="pin"),
+              patch.object(release, "read", return_value=baseline),
+              patch.object(release, "assert_scope",
+                           side_effect=[True, RuntimeError("Manual release required for backend/requirements.txt")]),
+              patch.object(release, "artifact", return_value=(metadata, Path("/archive"), 42)),
+              patch.object(release, "verify_archive"),
+              patch.object(release, "docker") as docker):
+            result = release.plan_release(config, candidate, Path("/artifact"))
+        self.assertEqual(result["action"], "operator_review")
+        self.assertEqual(result["images"], metadata["images"])
+        self.assertEqual(result["rollback_revision"], previous)
+        self.assertIn("Manual release required for backend/requirements.txt", result["blockers"])
+        docker.assert_not_called()
+
+    def test_classifier_dependency_gate_reaches_controller(self):
+        path = Path(__file__).resolve().parents[1] / "release_preflight_policy.py"
+        spec = importlib.util.spec_from_file_location("release_contract_policy", path)
+        assert spec and spec.loader
+        policy = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {spec.name: policy}):
+            spec.loader.exec_module(policy)
+        candidate, previous = "a" * 40, "b" * 40
+        ids = {service: "sha256:" + "c" * 64 for service in release.SERVICES}
+        revisions = dict.fromkeys(release.SERVICES, previous)
+        facts = policy.ReleaseFacts(
+            candidate=candidate, service_revisions=revisions, image_ids=ids,
+            changed_paths={service: ("backend/requirements.txt", "frontend/package-lock.json")
+                           for service in release.SERVICES},
+            schema_heads=("head",), lineage={"head": None},
+            compose_up_flags=policy.STAGE_FLAGS, ancestry_ok=True,
+            historical_migration_changed=False,
+        )
+        decision = policy.classify(facts)
+        self.assertEqual(decision.action, "app_only")
+        report = {"report_version": 2, "candidate": candidate, "action": decision.action,
+                  "reason_codes": list(decision.reason_codes),
+                  "pending_migrations": list(decision.pending_migrations),
+                  "required_gates": list(decision.required_gates),
+                  "schema_from": "head", "schema_to": "head",
+                  "checker_bundle_sha256": "bundle", "toolchain_sha256": "chain",
+                  "review_scope_sha256": "scope", "service_revisions": revisions,
+                  "image_ids": ids}
+        baseline = {"revision": previous, "schema": "head",
+                    "images": {name: {"id": value} for name, value in ids.items()}}
+        args = (report, candidate, baseline, "bundle", "chain", "scope")
+        with self.assertRaisesRegex(RuntimeError, "Pinned restore runtime required"):
+            release.require_locked_preflight(*args)
+        release.require_locked_preflight(*args, runtime_configured=True)
+        report["required_gates"].append("future_gate")
+        with self.assertRaisesRegex(RuntimeError, "Unsupported release preflight gate"):
+            release.require_locked_preflight(*args, runtime_configured=True)
+
     def test_locked_preflight_binds_candidate_schema_pins_and_all_live_services(self):
         candidate, previous = "a" * 40, "b" * 40
         baseline = {"revision": previous, "schema": "schema1", "images": {
@@ -338,7 +396,8 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "require_postflight_tool"),
                   patch.object(release, "run_locked_preflight", return_value={}),
                   patch.object(release, "production_matches"), patch.object(release, "schema", return_value="schema1"),
-                  patch.object(release, "check_backup_runtime"), patch.object(release, "docker"),
+                  patch.object(release, "check_backup_runtime"), patch.object(release, "require_drainable_worker"),
+                            patch.object(release, "docker"),
                   patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
                   patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
                   patch.object(release, "verify_reviewed_images", side_effect=RuntimeError("bad probe")),
@@ -361,7 +420,9 @@ class ReleaseTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp); lock_path = root / "deploy.lock"; lock_path.touch()
             override = root / "old.yaml"; override.write_text("old")
-            baseline = {"revision": previous, "schema": "schema1", "override": str(override),
+            live = root / "active-release.json"
+            live.write_text("{}")
+            baseline = {"active_sha256": release.sha(live),"revision": previous, "schema": "schema1", "override": str(override),
                         "images": candidate["images"]}
             live = root / "active-release.json"
             cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token",
@@ -382,23 +443,67 @@ class ReleaseTests(unittest.TestCase):
                             patch.object(release, "run_locked_preflight", return_value={}),
                             patch.object(release, "production_matches", return_value={}),
                             patch.object(release, "schema", return_value="schema1"),
-                            patch.object(release, "check_backup_runtime"), patch.object(release, "docker"),
+                            patch.object(release, "check_backup_runtime"), patch.object(release, "require_drainable_worker"),
+                            patch.object(release, "docker"),
                             patch.object(release, "images"), patch.object(release, "app_override", return_value="new"),
                             patch.object(release, "compose", return_value=b'{}'), patch.object(release, "compare_compose"),
                             patch.object(release, "verify_reviewed_images"), patch.object(release, "run", return_value=backup),
-                            patch.object(release, "wait_queue_empty"), patch.object(release, "queue_empty", return_value=True),
+                            patch.object(release, "drain_worker"),
                             patch.object(release, "switch"), patch.object(release, "wait_smoke"),
                             patch.object(release, "smoke", return_value={}), patch.object(release.time, "sleep"),
                             patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b'', b'')),
                             patch.object(release, "run_reviewed_postflight", side_effect=RuntimeError("postflight failed")),
                             patch("builtins.input", return_value=candidate_sha), patch("builtins.print")):
                     stack.enter_context(ctx)
-                rollback = stack.enter_context(patch.object(release, "restore_application"))
+                rollback = stack.enter_context(patch.object(release, "rollback_interrupted"))
                 replace = stack.enter_context(patch.object(release.os, "replace"))
                 with self.assertRaisesRegex(RuntimeError, "postflight failed"):
                     release.release(cfg, candidate_sha, root, (Path("/descriptor"), "1" * 64))
-                rollback.assert_called_once_with(cfg, override, baseline["images"], {})
+                rollback.assert_called_once()
+                self.assertEqual(rollback.call_args.args[1]["baseline"], baseline)
                 self.assertFalse(any(call.args[1] == live for call in replace.call_args_list))
+    def test_recover_publishes_only_the_verified_hash(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root.chmod(0o700)
+            live = root / "live.json"
+            live.write_text('{"revision": "new"}')
+            lock = root / "lock"
+            lock.touch()
+            cfg = {"state": tmp, "lock": str(lock), "active_release": str(live)}
+            verified = {"schema": "head", "images": {}, "active_sha256": release.sha(live)}
+            journal = release.recovery_journal(cfg)
+            release.save(journal, {"version": 1, "baseline": {"active_sha256": "old"},
+                                   "verified": verified, "stable": {}})
+            with (patch.object(release, "private_file", side_effect=Path),
+                  patch.object(release, "schema", return_value="head"),
+                  patch.object(release, "production_matches"),
+                  patch.object(release, "smoke", side_effect=RuntimeError("bad health"))):
+                with self.assertRaisesRegex(RuntimeError, "bad health"):
+                    release.recover_release(cfg)
+            self.assertTrue(journal.exists())
+            self.assertFalse((root / "active.json").exists())
+            with (patch.object(release, "private_file", side_effect=Path),
+                  patch.object(release, "schema", return_value="head"),
+                  patch.object(release, "production_matches"),
+                  patch.object(release, "smoke")):
+                self.assertEqual(release.recover_release(cfg), "published")
+            self.assertEqual(release.read(root / "active.json"), verified)
+            self.assertFalse(journal.exists())
+
+    def test_worker_drain_rejects_cancelled_jobs(self):
+        cfg = {"containers": {"worker": "worker", "redis": "redis"}}
+        states = [[{"Id": "id", "State": {"Running": True}}],
+                  [{"Id": "id", "State": {"Running": False, "ExitCode": 0}}]]
+        with (patch.object(release, "inspect", side_effect=states),
+              patch.object(release, "require_drainable_worker"),
+              patch.object(release, "worker_logs",
+                           side_effect=[[], [b"wait complete 1 ongoing to cancel"]]),
+              patch.object(release, "compose") as compose):
+            with self.assertRaisesRegex(RuntimeError, "all active jobs completed"):
+                release.drain_worker(cfg, "/override")
+        compose.assert_called_once_with(cfg, "/override", "stop", "-t", "125", "worker", timeout=140)
+
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
         with TemporaryDirectory() as tmp:
             directory = Path(tmp)

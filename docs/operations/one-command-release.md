@@ -76,6 +76,35 @@ Instalacja narzędzia i obrazu, dostęp do wskazanego konta oraz samo wydanie
 wymagają odpowiednich osobnych zgód. Obecny prototyp testu jest syntetyczny
 i nie stanowi gotowego narzędzia produkcyjnego.
 
+Przed przygotowaniem kopii użyj `finanse-release <pełny SHA> --plan`.
+Polecenie podaje obrazy z właściwego CI, wersję kontraktu, sumę kontrolera,
+cel rollbacku i powody zatrzymania. Uruchomione z checkoutu pokazuje także
+rozbieżność z wersją zainstalowaną na VPS. Z zatwierdzonym deskryptorem V2
+wykonuje odczyt pod blokadą. Kod 2 oznacza niespełniony warunek.
+
+Dla `rebuild_and_verify_runtime` deskryptor zawiera dodatkowo
+`restore_runtime_manifest` i `restore_runtime_manifest_sha256`.
+Manifest jest prywatnym plikiem JSON z polami `version` (1), `candidate`,
+`runtime_root` i `files` (mapa względnych ścieżek do SHA-256). Obejmuje
+źródła odtwarzania i pełne środowisko Python. Kontroler porównuje źródła
+z Git i sprawdza pliki przed próbą oraz po niej. Wrapper odtwarza tę samą
+kopię osobno na aktywnym i przygotowanym runtime w izolowanych bazach.
+Brak zgodnego dowodu zatrzymuje przełączenie. Wydanie bez migracji zachowuje
+wskaźnik działającego runtime; szersze operacje pozostają w `/deploy`.
+
+Przed przełączeniem kontroler wymaga workera obsługującego łagodne
+zatrzymanie ARQ. Sprawdza także aktywne zadania cykliczne. Worker z wcześniejszego
+wydania, który nie obsługuje tego protokołu, wymaga osobnego przejścia przez
+`/deploy`; kontroler zatrzyma się przed backupem i przełączeniem.
+
+Dziennik `pending-release.json` powstaje przed zatrzymaniem workera.
+Po przerwaniu operacji pod blokadą uruchom `finanse-release --recover`.
+Przy poprzednich aktywnych metadanych narzędzie odtwarza poprzednie obrazy
+i potwierdza aktualne ID kontenerów. Jeśli nowe zweryfikowane metadane zdążyły
+zostać opublikowane, narzędzie najpierw sprawdza ich hash, schemat i działające
+usługi, po czym kończy aktualizację stanu kontrolera. Nieznany stan pozostawia
+dziennik i wymaga decyzji operatora.
+
 Po zaliczonym pushu do `main` uruchom `finanse-release <pełny SHA>` na VPS.
 Wpisanie pełnego SHA zatwierdza wyświetlone obrazy i powrót do poprzedniego wydania.
 Polecenie zapisuje dowody prywatnie. Komunikat STOP oznacza, że wydanie wymaga

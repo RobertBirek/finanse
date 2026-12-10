@@ -395,4 +395,5 @@ class WorkerSettings:
         cron(expire_category_proposals, second={25, 55}, run_at_startup=True),
     ]
     keep_result = 0
+    job_completion_wait = 120
     job_timeout = settings.DOCUMENT_JOB_TIMEOUT_SECONDS

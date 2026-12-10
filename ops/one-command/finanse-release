@@ -48,7 +48,32 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
-def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchain_sha256, scope_sha256):
+PREFLIGHT_CONTRACT_VERSION = 2
+REQUIRED_APP_GATES = frozenset({
+    "external_configuration_scope_review", "approval", "ci_build",
+    "verify_release", "backup_restore", "fenced_retention",
+    "rollback_compatibility", "runtime",
+})
+
+
+def preflight_gate_blockers(gates, runtime_configured=False):
+    if (not isinstance(gates, list) or not all(isinstance(g, str) for g in gates)
+            or len(set(gates)) != len(gates)):
+        return ["Invalid release preflight gates"]
+    missing = REQUIRED_APP_GATES - set(gates)
+    unsupported = set(gates) - REQUIRED_APP_GATES - {"approved_tooling_review"}
+    blockers = [f"Missing release preflight gate: {gate}" for gate in sorted(missing)]
+    for gate in sorted(unsupported):
+        if gate == "rebuild_and_verify_runtime":
+            if not runtime_configured:
+                blockers.append("Pinned restore runtime required for rebuild_and_verify_runtime")
+        else:
+            blockers.append("Unsupported release preflight gate")
+    return blockers
+
+
+def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchain_sha256, scope_sha256,
+                             runtime_configured=False):
     """Reject a preflight that does not bind the exact approved release baseline."""
     require(isinstance(report, dict) and report.get("report_version") == 2,
             "Invalid release preflight report")
@@ -56,13 +81,8 @@ def require_locked_preflight(report, revision, baseline, bundle_sha256, toolchai
             and report.get("reason_codes") == [] and report.get("pending_migrations") == []
             and report.get("schema_from") == baseline["schema"]
             and report.get("schema_to") == baseline["schema"], "Release preflight blocked")
-    gates = report.get("required_gates")
-    known_gates = {"external_configuration_scope_review", "approved_tooling_review", "approval", "ci_build",
-                   "verify_release", "backup_restore", "fenced_retention", "rollback_compatibility", "runtime"}
-    require(isinstance(gates, list) and all(isinstance(g, str) for g in gates)
-            and len(gates) == len(set(gates))
-            and known_gates - {"approved_tooling_review"} <= set(gates) <= known_gates,
-            "Unsupported release preflight gate")
+    blockers = preflight_gate_blockers(report.get("required_gates"), runtime_configured)
+    require(not blockers, "; ".join(blockers))
     require(report.get("checker_bundle_sha256") == bundle_sha256
             and report.get("toolchain_sha256") == toolchain_sha256
             and report.get("review_scope_sha256") == scope_sha256,
@@ -83,10 +103,14 @@ def read_preflight_descriptor(descriptor_path, descriptor_sha256):
             "postgres_service", "external_review", "external_review_sha256", "external_report",
             "verifier", "verifier_sha256", "feature_plan", "feature_plan_sha256",
             "postflight_tool", "postflight_tool_sha256"}
-    require(isinstance(desc, dict) and set(desc) == keys, "Invalid preflight descriptor")
+    runtime_keys = {"restore_runtime_manifest", "restore_runtime_manifest_sha256"}
+    require(isinstance(desc, dict) and set(desc) in (keys, keys | runtime_keys),
+            "Invalid preflight descriptor")
     for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
                 "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256",
-                "feature_plan_sha256", "postflight_tool_sha256"):
+                "feature_plan_sha256", "postflight_tool_sha256", "restore_runtime_manifest_sha256"):
+        if key == "restore_runtime_manifest_sha256" and key not in desc:
+            continue
         require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
                 "Invalid preflight pin")
     return desc
@@ -122,7 +146,8 @@ def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, de
     except (ValueError, UnicodeDecodeError) as error:
         raise RuntimeError("Invalid release preflight report") from error
     require_locked_preflight(report, revision, baseline, desc["bundle_sha256"],
-                             desc["toolchain_sha256"], desc["scope_sha256"])
+                             desc["toolchain_sha256"], desc["scope_sha256"],
+                             runtime_configured="restore_runtime_manifest" in desc)
     return report
 
 
@@ -183,8 +208,13 @@ def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
             and plan["changed_paths"] == sorted(set(paths)), "Feature plan source scope mismatch")
     supported = {"frontend/Dockerfile", "frontend/nginx.conf", "frontend/ingress-watch.sh",
                  "frontend/src/pages/FinanceReports.tsx"}
+    if "restore_runtime_manifest" in desc:
+        supported.update({"frontend/package.json", "frontend/package-lock.json"})
+    backend_dependencies = {"backend/pyproject.toml", "backend/requirements.txt"}
     for changed in paths:
-        if changed.startswith("backend/") and not changed.startswith("backend/tests/"):
+        allowed_runtime = ("restore_runtime_manifest" in desc
+                           and changed in backend_dependencies | {"backend/app/worker.py"})
+        if changed.startswith("backend/") and not changed.startswith("backend/tests/") and not allowed_runtime:
             raise RuntimeError("Unsupported feature scope")
         if changed == ".dockerignore":
             raise RuntimeError("Unsupported feature scope")
@@ -327,6 +357,15 @@ def save(path, value):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temp, path)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def trusted(path, mode_mask=0o022):
@@ -496,19 +535,45 @@ def schema(cfg):
                   "SELECT version_num FROM alembic_version", timeout=15).decode().strip()
 
 
-def queue_empty(cfg):
-    def redis(*args):
-        return docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw", *args).decode().splitlines()
-    return (not any(k and not k.startswith("cron:") for k in redis("ZRANGE", "arq:queue", "0", "-1"))
-            and not any(k and not k.startswith("arq:in-progress:cron:") for k in
-                        redis("--scan", "--pattern", "arq:in-progress:*")))
+def worker_in_progress(cfg):
+    raw = docker("exec", cfg["containers"]["redis"], "redis-cli", "--raw",
+                 "--scan", "--pattern", "arq:in-progress:*")
+    return any(raw.decode().splitlines())
 
 
-def wait_queue_empty(cfg):
-    deadline = time.monotonic() + 45
-    while not queue_empty(cfg):
-        require(time.monotonic() < deadline, "Worker queue still busy")
-        time.sleep(3)
+def worker_logs(name):
+    result = subprocess.run(["/usr/bin/docker", "logs", "--tail", "100", name],
+                            env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            check=True, timeout=15)
+    return result.stdout.splitlines()
+
+
+def require_drainable_worker(cfg):
+    name = cfg["containers"]["worker"]
+    require(not worker_in_progress(cfg), "Worker has active jobs; retry after they finish")
+    # Do not stop a legacy worker that would immediately cancel active jobs.
+    docker("exec", name, "python", "-c",
+           "from app.worker import WorkerSettings; assert WorkerSettings.job_completion_wait > 0",
+           timeout=15)
+
+
+def drain_worker(cfg, override):
+    """Stop picks via the worker's graceful TERM handler and check all leases."""
+    name = cfg["containers"]["worker"]
+    worker, = inspect(name)
+    if worker["State"]["Running"]:
+        require_drainable_worker(cfg)
+        logs_before = worker_logs(name)
+        compose(cfg, override, "stop", "-t", "125", "worker", timeout=140)
+        stopped, = inspect(name)
+        logs_after = worker_logs(name)
+        require(stopped["Id"] == worker["Id"] and not stopped["State"]["Running"]
+                and stopped["State"]["ExitCode"] == 0, "Worker did not stop gracefully")
+        completion = [line for line in logs_after
+                      if re.search(rb"wait complete .* 0 ongoing to cancel", line)]
+        require(completion and completion[-1] not in logs_before,
+                "Worker did not confirm that all active jobs completed")
+    require(not worker_in_progress(cfg), "Worker still has active jobs")
 
 
 def interrupted(signum, _frame):
@@ -604,6 +669,67 @@ def restore_application(cfg, old_override, old_images, stable):
     wait_smoke(cfg, old_images, stable)
 
 
+def require_restore_runtime(desc, revision, repository):
+    """Bind the staged runtime to the candidate before running its code."""
+    manifest = private_file(desc["restore_runtime_manifest"])
+    require(sha(manifest) == desc["restore_runtime_manifest_sha256"],
+            "Restore runtime manifest changed")
+    data = read(manifest)
+    require(set(data) == {"version", "candidate", "runtime_root", "files"}
+            and data["version"] == 1 and data["candidate"] == revision,
+            "Restore runtime manifest mismatch")
+    root = Path(data["runtime_root"])
+    require(root.parent == Path("/usr/local/lib/finanse")
+            and re.fullmatch(r"restore-runtime-[0-9a-f]{12}", root.name)
+            and root.resolve() == root, "Untrusted restore runtime root")
+    pins = data["files"]
+    require(isinstance(pins, dict) and len(pins) <= 50000, "Invalid restore runtime file pins")
+    # Reject unpinned additions to module search paths, not just changes to the
+    # manifest entries. Interpreter symlinks are supported only if their targets
+    # are trusted files and their bytes are also pinned.
+    for directory in ("backend/app", "backend/migrations", "backend/.venv"):
+        subtree = root / directory
+        require(subtree.is_dir() and subtree.resolve() == subtree,
+                "Invalid restore runtime directory")
+        for entry in subtree.rglob("*"):
+            if entry.is_symlink() and entry.is_dir():
+                # Standard venv layouts may provide lib64 as an alias of lib.
+                require(entry == subtree / "lib64" and entry.resolve() == subtree / "lib"
+                        and not (subtree / "lib").is_symlink(), "Invalid runtime directory alias")
+            elif not entry.is_dir():
+                require(entry.relative_to(root).as_posix() in pins, "Unpinned restore runtime file")
+    required = {"backend/.venv/pyvenv.cfg", "backend/.venv/bin/alembic",
+                "backend/.venv/bin/python"}
+    scope = ("backend/app", "backend/migrations", "backend/alembic.ini",
+             "backend/requirements.txt", "backend/pyproject.toml", "ops/restore-verify.sh",
+             "ops/postgres_connection.py")
+    git = ("/usr/bin/git", "-C", repository)
+    tree = run(*git, "ls-tree", "-r", "-z", revision, "--", *scope)
+    for row in tree.split(b"\0"):
+        if not row:
+            continue
+        meta, name = row.decode().split("\t", 1)
+        mode, kind, oid = meta.split()
+        require(kind == "blob" and mode in {"100644", "100755"}, "Unexpected restore runtime source")
+        f = trusted(root / name)
+        require(name in pins and run(*git, "hash-object", "--no-filters", "--", str(f)).decode().strip() == oid,
+                "Restore runtime differs from candidate")
+    require(tree and required <= set(pins), "Incomplete restore runtime manifest")
+    for name, digest in pins.items():
+        relative = Path(name)
+        require(not relative.is_absolute() and ".." not in relative.parts
+                and isinstance(digest, str) and DIGEST.fullmatch(digest),
+                "Invalid restore runtime file pin")
+        file = root / relative
+        target = file.resolve()
+        if target != file:
+            require(relative.parent == Path("backend/.venv/bin")
+                    and relative.name in {"python", "python3", "python3.12"}
+                    and file.is_symlink(), "Invalid runtime file alias")
+        require(sha(trusted(target)) == digest, "Restore runtime file changed")
+    return root
+
+
 def check_backup_runtime(directory):
     recipe = run(
         "/usr/bin/make", "-C", str(directory), "--just-print", "backup",
@@ -625,7 +751,73 @@ def check_backup_runtime(directory):
             "Backup runtime is not the root of its own Git checkout")
 
 
+def recovery_journal(cfg):
+    return Path(cfg["state"]) / "pending-release.json"
+
+
+def clear_recovery_journal(cfg):
+    path = recovery_journal(cfg)
+    path.unlink()
+    sync_directory(path.parent)
+
+
+def rollback_interrupted(cfg, record):
+    """Restore the known previous images before reconciling controller state."""
+    baseline = record["baseline"]
+    active = Path(cfg["state"]) / "active.json"
+    live = Path(cfg["active_release"])
+    recorded = read(active)
+    require({k: v for k, v in recorded.items() if k != "identities"}
+            == {k: v for k, v in baseline.items() if k != "identities"}
+            and sha(live) == baseline["active_sha256"],
+            "Release state changed; do not guess a rollback target")
+    require(all(sha(path) == digest for path, digest in baseline["files"].items()),
+            "Rollback configuration drift")
+    require(schema(cfg) == baseline["schema"], "Rollback schema drift")
+    old_override = Path(baseline["override"])
+    worker, = inspect(cfg["containers"]["worker"])
+    if worker["State"]["Running"] and worker["Image"] != baseline["images"]["worker"]["id"]:
+        candidate_override = trusted(record["candidate_override"])
+        require(sha(candidate_override) == record["candidate_override_sha256"],
+                "Candidate configuration drift during rollback")
+        drain_worker(cfg, candidate_override)
+    restore_application(cfg, old_override, baseline["images"], record["stable"])
+    rows = smoke(cfg, baseline["images"], record["stable"])
+    require(schema(cfg) == baseline["schema"], "Schema changed during rollback")
+    renewed = {**baseline, "identities": {
+        service: [rows[name]["Id"], rows[name]["Image"]]
+        for service, name in cfg["containers"].items()
+    }}
+    save(active, renewed)
+    production_matches(cfg, renewed)
+    clear_recovery_journal(cfg)
+
+
+def recover_release(cfg):
+    """Finish an already verified publication, or restore the pinned baseline."""
+    with Path(cfg["lock"]).open("r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = recovery_journal(cfg)
+        record = read(private_file(path))
+        require(record["version"] == 1, "Unsupported recovery journal")
+        live = Path(cfg["active_release"])
+        current = sha(live)
+        if current == record["baseline"]["active_sha256"]:
+            rollback_interrupted(cfg, record)
+            return "rolled_back"
+        verified = record.get("verified")
+        require(verified is not None and current == verified["active_sha256"],
+                "Unexpected active release metadata; manual recovery required")
+        require(schema(cfg) == verified["schema"], "Recovery schema drift")
+        production_matches(cfg, verified)
+        smoke(cfg, verified["images"], record["stable"])
+        save(Path(cfg["state"]) / "active.json", verified)
+        clear_recovery_journal(cfg)
+        return "published"
+
+
 def release(cfg, revision, directory, preflight=None):
+    require(not recovery_journal(cfg).exists(), "Interrupted release; run finanse-release --recover")
     state = Path(cfg["state"])
     active = state / "active.json"
     baseline = read(trusted(active))
@@ -655,6 +847,7 @@ def release(cfg, revision, directory, preflight=None):
 
     with Path(cfg["lock"]).open("r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not recovery_journal(cfg).exists(), "Interrupted release; run finanse-release --recover")
         require(read(active) == baseline, "Release baseline changed")
         preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
         if preflight:
@@ -662,9 +855,14 @@ def release(cfg, revision, directory, preflight=None):
             require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
                     "Feature plan changed")
             require_postflight_tool(descriptor, feature_plan)
+        restore_runtime = None
+        if preflight_report and ("rebuild_and_verify_runtime" in preflight_report["required_gates"]
+                                 or "restore_runtime_manifest" in descriptor):
+            restore_runtime = require_restore_runtime(descriptor, revision, cfg["repository"])
         production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
+        require_drainable_worker(cfg)
         docker("load", "-i", str(archive), timeout=180)
         images(candidate["images"])
         images(baseline["images"])
@@ -680,19 +878,31 @@ def release(cfg, revision, directory, preflight=None):
         if preflight:
             descriptor = read_preflight_descriptor(*preflight)
             verify_reviewed_images(descriptor, candidate, after, destination)
-        backup = json.loads(run(cfg["backup_restore"], revision, baseline["schema"], str(destination), timeout=720))
+        backup_args = [cfg["backup_restore"], revision, baseline["schema"], str(destination)]
+        if restore_runtime is not None:
+            backup_args.append(str(restore_runtime))
+        backup = json.loads(run(*backup_args, timeout=960 if restore_runtime is not None else 720))
+        if restore_runtime is not None:
+            require(backup.get("candidate_runtime") == str(restore_runtime)
+                    and backup.get("candidate_restored_snapshot") == backup.get("snapshot"),
+                    "Candidate runtime did not restore the exact release snapshot")
+            require(require_restore_runtime(descriptor, revision, cfg["repository"]) == restore_runtime,
+                    "Restore runtime changed during rehearsal")
         require(DIGEST.fullmatch(backup["snapshot"]) and backup["snapshot"] == backup["restored_snapshot"]
                 and backup["schema"] == baseline["schema"] and backup["ledger_ok"] is True
                 and backup["retention_ok"] is True, "Backup or isolated restore did not pass")
-        wait_queue_empty(cfg)
         require(read(active) == baseline, "Release baseline changed")
         current = production_matches(cfg, baseline)
-        require(schema(cfg) == baseline["schema"] and queue_empty(cfg), "Schema drift or busy worker")
+        require(schema(cfg) == baseline["schema"], "Schema drift")
         stable = {s: [current[s]["Id"], current[s]["Image"], current[s]["State"]["StartedAt"]]
                   for s in set(current) - set(SERVICES)}
         started = dt.datetime.now(dt.UTC).isoformat()
         live_metadata = Path(cfg["active_release"])
+        record = {"version": 1, "candidate": revision, "baseline": baseline, "stable": stable,
+                  "candidate_override": str(next_override), "candidate_override_sha256": sha(next_override)}
+        save(recovery_journal(cfg), record)
         try:
+            drain_worker(cfg, undo)
             switch(cfg, next_override, candidate["images"])
             wait_smoke(cfg, candidate["images"], stable)
             for _ in range(6):
@@ -744,21 +954,87 @@ def release(cfg, revision, directory, preflight=None):
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)
             save(destination / "verified-live.json", updated)
+            record["verified"] = updated
+            save(recovery_journal(cfg), record)
             os.replace(next_live, live_metadata)
+            sync_directory(live_metadata.parent)
             save(active, updated)
+            clear_recovery_journal(cfg)
         except BaseException:
-            if read(live_metadata)["revision"] != revision:
-                restore_application(cfg, undo, baseline["images"], stable)
-                print("Przywrócono poprzednie obrazy. Administrator musi potwierdzić nowe ID kontenerów.")
+            if sha(live_metadata) == baseline["active_sha256"]:
+                rollback_interrupted(cfg, record)
+                print("Przywrócono poprzednie obrazy i potwierdzono aktualne ID kontenerów.")
             raise
     print(f"Wdrożono {revision}.")
+
+
+def plan_release(cfg, revision, directory, preflight=None):
+    """Report support without loading images, taking backups, or switching services."""
+    baseline = read(trusted(Path(cfg["state"]) / "active.json"))
+    previous = baseline["revision"]
+    plan = {"candidate": revision, "rollback_revision": previous,
+            "rollback_images": baseline["images"], "contract_version": PREFLIGHT_CONTRACT_VERSION,
+            "controller_sha256": sha(Path(__file__)), "blockers": []}
+    installed = Path("/usr/local/sbin/finanse-release")
+    if installed.is_file():
+        plan["installed_controller_sha256"] = sha(trusted(installed))
+        if plan["installed_controller_sha256"] != plan["controller_sha256"]:
+            plan["blockers"].append("Installed controller differs from the controller used for this plan")
+    if recovery_journal(cfg).exists():
+        plan["blockers"].append("Interrupted release; run finanse-release --recover")
+    if revision == previous:
+        return {**plan, "action": "already_live"}
+
+    # Check ancestry and workflow integrity even when the ordinary allowlist
+    # would reject the range. Planning must still identify the exact images.
+    assert_scope(cfg, revision, previous, reviewed_preflight=True)
+    candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
+    verify_archive(archive, candidate["images"])
+    plan.update(images=candidate["images"], ci=ci, schema_from=baseline["schema"],
+                schema_to=candidate["schema"])
+    if candidate["schema"] != baseline["schema"]:
+        return {**plan, "action": "migration_then_app",
+                "blockers": [*plan["blockers"], "Schema change requires /deploy"]}
+
+    if preflight is None:
+        try:
+            changed = assert_scope(cfg, revision, previous)
+        except RuntimeError as error:
+            plan["blockers"].append(str(error))
+            plan["blockers"].append("Approved V2 descriptor or manual /deploy required")
+            return {**plan, "action": "operator_review"}
+        return {**plan, "action": "app_only" if changed else "no_rollout"}
+
+    desc = read_preflight_descriptor(*preflight)
+
+    def inspect_under_lock():
+        with Path(cfg["lock"]).open("r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(read(Path(cfg["state"]) / "active.json") == baseline, "Release baseline changed")
+            report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight)
+            if "rebuild_and_verify_runtime" in report["required_gates"] or "restore_runtime_manifest" in desc:
+                require_restore_runtime(desc, revision, cfg["repository"])
+
+    for check in (
+        lambda: require_external_review(desc, revision, candidate),
+        lambda: require_postflight_tool(desc, require_feature_plan(cfg, desc, revision, baseline, candidate, ci)),
+        inspect_under_lock,
+    ):
+        try:
+            check()
+        except RuntimeError as error:
+            plan["blockers"].append(str(error))
+    return {**plan, "action": "operator_review" if plan["blockers"] else "app_only"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha", nargs="?")
     parser.add_argument("--config", type=Path, default=Path("/etc/finanse-release/config.json"))
-    parser.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="Inspect release eligibility without deploying")
+    mode.add_argument("--recover", action="store_true", help="Recover the pinned interrupted release")
+    mode.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
     parser.add_argument("--preflight-descriptor", type=Path, help="Approved private V2 preflight descriptor")
     parser.add_argument("--preflight-descriptor-sha256", help="Approved SHA-256 of exact descriptor bytes")
     args = parser.parse_args()
@@ -766,9 +1042,9 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     require(os.geteuid() == 0, "Use root")
-    if args.check_backup:
+    if args.check_backup or args.recover:
         require(args.sha is None and args.preflight_descriptor is None and args.preflight_descriptor_sha256 is None,
-                "--check-backup does not take a commit SHA or preflight descriptor")
+                "Recovery and backup checks do not take a commit SHA or preflight descriptor")
     else:
         require(args.sha is not None and SHA.fullmatch(args.sha), "Use a full lowercase commit SHA")
     require((args.preflight_descriptor is None) == (args.preflight_descriptor_sha256 is None),
@@ -777,6 +1053,9 @@ def main():
     backup = trusted(cfg["backup_restore"])
     trusted(backup.parent / "backup-bin/restic")
     require(cfg["url"] == "https://finanse.birek.online", "Unexpected production URL")
+    if args.recover:
+        print(recover_release(cfg))
+        return
     if args.check_backup:
         check_backup_runtime(Path(cfg["env_file"]).parent)
         print("Backup runtime preflight passed.")
@@ -784,7 +1063,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="finanse-package-") as tmp:
         preflight = ((args.preflight_descriptor, args.preflight_descriptor_sha256)
                      if args.preflight_descriptor is not None else None)
-        release(cfg, args.sha, Path(tmp), preflight)
+        if args.plan:
+            plan = plan_release(cfg, args.sha, Path(tmp), preflight)
+            print(json.dumps(plan, indent=2, sort_keys=True))
+            if plan["blockers"]:
+                raise SystemExit(2)
+        else:
+            release(cfg, args.sha, Path(tmp), preflight)
 
 
 if __name__ == "__main__":

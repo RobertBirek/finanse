@@ -5,6 +5,12 @@ umask 077
 revision=$1
 schema=$2
 evidence=$3
+candidate_runtime=${4:-}
+[[ $# -le 4 ]]
+if [[ -n "$candidate_runtime" ]]; then
+  [[ "$candidate_runtime" =~ ^/usr/local/lib/finanse/restore-runtime-[a-f0-9]{12}$ ]]
+  [[ "$(realpath "$candidate_runtime")" == "$candidate_runtime" ]]
+fi
 [[ "$revision" =~ ^[0-9a-f]{40}$ && "$schema" =~ ^[A-Za-z0-9_]+$ && -d "$evidence" ]]
 here=$(dirname "$(realpath "$0")")
 exec 9<>/run/lock/finanse-backup-restore.lock
@@ -31,15 +37,22 @@ assert any(s["id"] == snapshot for group in retention for s in (group.get("keep"
 print(snapshot)
 PY
 )
-runtime=$(/usr/bin/python3 -I -S -B /usr/local/lib/finanse/restore_runtime_pointer.py)
-test "$(cd "$runtime/backend" && .venv/bin/alembic heads | cut -d ' ' -f 1)" = "$schema"
+restore_snapshot() (
+runtime=$1
+phase=$2
+test "$(cd "$runtime/backend" && .venv/bin/python -B -m alembic heads | cut -d ' ' -f 1)" = "$schema"
 # Private disposable PostgreSQL. No production volume or credentials are used.
 scratch=$(mktemp -d "$evidence/restore.XXXXXXXX")
 mkdir "$scratch/output"
 cid=
 cleanup() {
-  if [[ -n "$cid" ]]; then docker stop -t 10 "$cid" >/dev/null; fi
-  rm -rf -- "$scratch"
+  rc=0
+  if [[ -n "$cid" ]]; then
+    docker stop -t 10 "$cid" >/dev/null || rc=1
+    if docker inspect "$cid" >/dev/null 2>&1; then rc=1; fi
+  fi
+  rm -rf -- "$scratch" || rc=1
+  return "$rc"
 }
 trap cleanup EXIT
 password=$(openssl rand -hex 24)
@@ -60,10 +73,27 @@ for i in {1..30}; do
   psql "$RESTORE_DATABASE_URL_SYNC" -XAtc 'SELECT 1' >/dev/null 2>&1 && break
   sleep 1
 done
-/bin/bash "$runtime/ops/restore-verify.sh" "$snapshot" > "$evidence/restore.private.log" 2>&1
+/bin/bash "$runtime/ops/restore-verify.sh" "$snapshot" > "$evidence/$phase.private.log" 2>&1
 test "$(psql "$RESTORE_DATABASE_URL_SYNC" -XAtc 'SELECT version_num FROM alembic_version')" = "$schema"
 test -d "$RESTORE_DIR/uploads"
 # Cleanup is required for success.
 cleanup
 trap - EXIT
-printf '{"snapshot":"%s","restored_snapshot":"%s","schema":"%s","ledger_ok":true,"retention_ok":true}\n' "$snapshot" "$snapshot" "$schema"
+)
+runtime=$(/usr/bin/python3 -I -S -B /usr/local/lib/finanse/restore_runtime_pointer.py)
+restore_snapshot "$runtime" restore
+if [[ -n "$candidate_runtime" ]]; then
+  "$candidate_runtime/backend/.venv/bin/python" -I -B -m pip --disable-pip-version-check check \
+    > "$evidence/runtime-dependencies.private.log" 2>&1
+  restore_snapshot "$candidate_runtime" restore-candidate
+fi
+python3 - "$snapshot" "$schema" "$candidate_runtime" <<'PY_OUTPUT'
+import json
+import sys
+snapshot, schema, runtime = sys.argv[1:]
+result = {"snapshot": snapshot, "restored_snapshot": snapshot, "schema": schema,
+          "ledger_ok": True, "retention_ok": True}
+if runtime:
+    result.update(candidate_runtime=runtime, candidate_restored_snapshot=snapshot)
+print(json.dumps(result))
+PY_OUTPUT
