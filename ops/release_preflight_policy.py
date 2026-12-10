@@ -91,8 +91,9 @@ APP_GATES = (
 class PreflightInputError(ValueError):
     """Only a public, fixed reason code may cross the reporting boundary."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, diagnostic: str | None = None) -> None:
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(code)
 
 

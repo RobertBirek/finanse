@@ -160,4 +160,35 @@ def test_timeout_is_bounded_and_redacted(scenario):
     with pytest.raises(execute.PreflightInputError) as error:
         scenario.runner().run(scenario.git_prefix + ["rev-parse", "--show-toplevel"])
     assert error.value.code == "tool_timeout"
+    assert error.value.diagnostic == "timeout_stage_source_git"
     assert "private-canary" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("git", "timeout_stage_source_git"),
+        ("docker", "timeout_stage_runtime_inspection_docker"),
+        ("schema", "timeout_stage_schema_docker"),
+        ("compose", "timeout_stage_compose_compose"),
+    ],
+)
+def test_timeout_diagnostic_is_a_fixed_label(scenario, monkeypatch, kind, expected):
+    execute = module("release_preflight_exec")
+    runner = scenario.runner()
+    commands = {
+        "git": runner.git_prefix + ["rev-parse", "--show-toplevel"],
+        "docker": ["docker", "inspect", "4" * 64],
+        "schema": runner.pg_argv,
+        "compose": runner.compose_prefix + ["up", "--help"],
+    }
+
+    def timeout(*_args):
+        raise execute.PreflightInputError("tool_timeout")
+
+    monkeypatch.setattr(runner, "_capture", timeout)
+    with pytest.raises(execute.PreflightInputError) as error:
+        runner.run(commands[kind])
+    assert error.value.code == "tool_timeout"
+    assert error.value.diagnostic == expected
+    assert "synthetic_finance" not in error.value.diagnostic
