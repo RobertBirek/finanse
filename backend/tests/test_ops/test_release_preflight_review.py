@@ -152,6 +152,7 @@ def test_unknown_ops_stays_blocked_without_scope():
     "ops/live-production/nginx.conf",
     "ops/live-production/vite-supervisor.cjs",
     "ops/live-production/worker.py",
+    "ops/one-command/backup-restore",
     "ops/one-command/finanse-release",
     "ops/one-command/test_release.py",
 ])
@@ -178,7 +179,7 @@ def test_named_operational_paths_require_exact_review_proof(source, path):
 
 @pytest.mark.parametrize("path", [
     "ops/live-production/unreviewed.sh",
-    "ops/one-command/backup-restore",
+    "ops/one-command/unreviewed.sh",
 ])
 def test_other_operational_files_still_block_even_with_purported_review(source, path):
     policy = module("release_preflight_policy")
