@@ -1038,6 +1038,18 @@ def record_attempt(path, revision, approved_at, wait_seconds, approved_clock):
         save(path, report)
 
 
+def save_prepared_plan(path, plan):
+    if plan["status"] == "awaiting_approval":
+        ready_since = dt.datetime.now(dt.UTC).isoformat()
+        if path.exists():
+            previous = read(private_file(path))
+            prior_time = previous.pop("ready_since", None)
+            if prior_time and previous == plan:
+                ready_since = prior_time
+        plan["ready_since"] = ready_since
+    save(path, plan)
+
+
 def require_prepared_release(cfg, revision, directory, preflight):
     packet = Path(cfg["state"]) / f"plan-{revision}.json"
     if not packet.exists():
@@ -1050,6 +1062,7 @@ def require_prepared_release(cfg, revision, directory, preflight):
             and plan["controller_sha256"] == sha(Path(__file__))
             and plan.get("preflight_descriptor_sha256") == (preflight[1] if preflight else None),
             "Prepared inputs changed; run --plan again")
+    return plan.get("ready_since")
 
 
 def release_status(cfg, revision):
@@ -1098,7 +1111,7 @@ def release(cfg, revision, directory, preflight=None):
         feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
         if not single_operator:
             require_postflight_tool(descriptor, feature_plan)
-    require_prepared_release(cfg, revision, directory, preflight)
+    ready_since = require_prepared_release(cfg, revision, directory, preflight)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
                       "rollback": previous, "scope": "backend, worker, frontend; no migrations",
                       "preflight_descriptor_sha256": preflight[1] if preflight else None,
@@ -1114,6 +1127,9 @@ def release(cfg, revision, directory, preflight=None):
     approved_at = dt.datetime.now(dt.UTC).isoformat()
     approved_clock = time.monotonic()
     approval_wait_seconds = round(approved_clock - waiting_since)
+    if ready_since:
+        wait = dt.datetime.fromisoformat(approved_at) - dt.datetime.fromisoformat(ready_since)
+        approval_wait_seconds = max(approval_wait_seconds, round(wait.total_seconds()))
 
     attempt = state / f"attempt-{revision}.json"
     with deployment_lock(cfg) as lock, record_attempt(
@@ -1404,7 +1420,7 @@ def main():
             else:
                 plan["status"] = plan["action"]
             receipt = Path(cfg["state"]) / f"plan-{args.sha}.json"
-            save(receipt, plan)
+            save_prepared_plan(receipt, plan)
             print(json.dumps(plan, indent=2, sort_keys=True))
             if plan["blockers"]:
                 raise SystemExit(2)

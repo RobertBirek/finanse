@@ -75,6 +75,18 @@ class ReleaseTests(unittest.TestCase):
                     prepare(3, "0" * 64)
             self.assertEqual(release.sha(cache / "artifact.zip"), release.sha(valid))
 
+    def test_approval_clock_survives_replanning_only_for_identical_inputs(self):
+        plan = {"status": "awaiting_approval", "artifact": 10}
+        with TemporaryDirectory() as tmp, patch.object(release, "private_file", side_effect=Path):
+            path = Path(tmp) / "plan.json"
+            release.save(path, {**plan, "ready_since": "2026-01-01T00:00:00+00:00"})
+            release.save_prepared_plan(path, dict(plan))
+            self.assertEqual(release.read(path)["ready_since"], "2026-01-01T00:00:00+00:00")
+            release.save_prepared_plan(path, {**plan, "artifact": 11})
+            self.assertNotEqual(release.read(path)["ready_since"], "2026-01-01T00:00:00+00:00")
+            release.save_prepared_plan(path, {"status": "blocked"})
+            self.assertNotIn("ready_since", release.read(path))
+
     def test_prepared_plan_rejects_replaced_artifact_and_changed_baseline(self):
         rev = "a" * 40
         with TemporaryDirectory() as tmp, patch.object(release, "private_file", side_effect=Path):

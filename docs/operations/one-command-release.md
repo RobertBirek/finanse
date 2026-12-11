@@ -19,8 +19,9 @@ ponownego `--plan`. Zatwierdzenie wydania następuje w terminalu.
 Kontrole produkcji, kopii, odtworzenia i workera odbywają się przy wdrożeniu.
 
 Polecenie `finanse-release <pełny SHA> --status` odczytuje lokalny zapis.
-Pokazuje ostatni zapisany etap, czas oczekiwania na odpowiedź w terminalu i czasy
-etapów po zgodzie. Czas CI w pakiecie obejmuje czas od utworzenia przebiegu
+Pokazuje ostatni zapisany etap, czas od gotowości identycznego pakietu do
+zgody i czasy etapów po zgodzie. Przy bezpośrednim wydaniu mierzy oczekiwanie
+od wyświetlenia pytania w terminalu. Czas CI w pakiecie obejmuje czas od utworzenia przebiegu
 do jego zakończenia. Stan `recovery_required` wskazuje dziennik przerwanego
 przełączenia i obowiązującą procedurę `--recover`. Stan `rolled_back` oznacza
 potwierdzony powrót do poprzedniego wydania.
