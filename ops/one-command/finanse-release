@@ -12,11 +12,14 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import tarfile
 import tempfile
 import time
+import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 SERVICES = ("backend", "worker", "frontend")
@@ -441,7 +444,57 @@ def private_file(path):
     return p
 
 
-def artifact(repository, revision, directory, token_file):
+class CIUnavailable(RuntimeError):
+    def __init__(self, status, run_id, conclusion):
+        self.status = status
+        self.run_id = run_id
+        super().__init__(f"CI {run_id or 'unassigned'}: {conclusion or status}")
+
+
+def unpack_artifact(package, directory):
+    limits = {"manifest.json": 16_384, "images.tar.gz": 1_500_000_000}
+    with zipfile.ZipFile(package) as bundle:
+        entries = bundle.infolist()
+        require(len(entries) == len(limits) and {e.filename for e in entries} == set(limits),
+                "Unexpected artifact layout")
+        for entry in entries:
+            require(0 < entry.file_size < limits[entry.filename], "Artifact exceeds size limit")
+            with bundle.open(entry) as source, (directory / entry.filename).open("xb") as target:
+                shutil.copyfileobj(source, target)
+
+
+def cached_package(cache, repository, artifact_id, digest, size, gh_env, directory):
+    # Keep one verified ZIP. An open file survives replacement by another planner.
+    cache.mkdir(mode=0o700, exist_ok=True)
+    require(cache.resolve() == cache and cache.stat().st_uid == os.geteuid()
+            and cache.stat().st_mode & 0o777 == 0o700, "Untrusted artifact cache")
+    package = cache / "artifact.zip"
+    with (cache / "cache.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        partial = cache / "download.partial"
+
+        def matches(path):
+            return path.is_file() and path.stat().st_size == size and sha(path) == digest
+
+        if not matches(package):
+            if not matches(partial):
+                with partial.open("wb") as target:
+                    result = subprocess.run(
+                        ["/usr/bin/gh", "api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"],
+                        stdout=target, stderr=subprocess.DEVNULL, env=gh_env, timeout=300, check=False,
+                    )
+                require(result.returncode == 0, "Artifact ZIP download failed")
+                actual_size, actual_hash = partial.stat().st_size, sha(partial)
+                require(actual_size == size and actual_hash == digest,
+                        f"GitHub artifact {artifact_id} ZIP digest or size mismatch: expected {digest} ({size}), "
+                        f"observed {actual_hash} ({actual_size})")
+            os.replace(partial, package)
+        with package.open("rb") as verified:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            unpack_artifact(verified, directory)
+
+
+def artifact(repository, revision, directory, token_file, state):
     token_path = trusted(token_file)
     require(token_path.stat().st_mode & 0o777 == 0o600, "GitHub token must have mode 0600")
     token = token_path.read_text().strip()
@@ -450,17 +503,32 @@ def artifact(repository, revision, directory, token_file):
     gh = ("/usr/bin/gh",)
     rows = json.loads(run(*gh, "run", "list", "-R", repository, "-w", "ci.yml",
                           "--commit", revision, "--branch", "main", "--event", "push",
-                          "--limit", "20", "--json", "databaseId,headSha,conclusion,status",
+                          "--limit", "1", "--json", "databaseId,headSha,conclusion,status,createdAt,updatedAt",
                           env=gh_env))
-    ids = [r["databaseId"] for r in rows if r["headSha"] == revision and r["conclusion"] == "success"]
-    require(bool(ids), "No successful push to main for the exact revision")
-    run(*gh, "run", "download", str(ids[0]), "-R", repository, "-n", f"finanse-release-{revision}",
-        "-D", str(directory), timeout=180, env=gh_env)
+    if not rows:
+        raise CIUnavailable("waiting_for_ci", None, "")
+    row = rows[0]
+    require(row["headSha"] == revision, "CI revision mismatch")
+    ci = row["databaseId"]
+    if row["status"] != "completed":
+        raise CIUnavailable("waiting_for_ci", ci, row["status"])
+    if row["conclusion"] != "success":
+        raise CIUnavailable("ci_failed", ci, row["conclusion"])
+    response = json.loads(run(*gh, "api", f"repos/{repository}/actions/runs/{ci}/artifacts",
+                              "-f", f"name=finanse-release-{revision}", "-X", "GET", env=gh_env))
+    records = response["artifacts"]
+    require(response["total_count"] == 1 and len(records) == 1, "Expected one exact release artifact")
+    record = records[0]
+    origin = record["workflow_run"]
+    require(record["name"] == f"finanse-release-{revision}" and record["expired"] is False
+            and origin["id"] == ci and origin["head_sha"] == revision and origin["head_branch"] == "main",
+            "Release artifact provenance mismatch")
+    require(re.fullmatch(r"sha256:[a-f0-9]{64}", record["digest"])
+            and type(record["id"]) is int and 0 < record["size_in_bytes"] < 1_501_000_000,
+            "Invalid GitHub artifact digest or size")
+    cached_package(Path(state) / "artifact-cache", repository, record["id"], record["digest"][7:],
+                   record["size_in_bytes"], gh_env, directory)
     manifest, archive = (directory / n for n in ("manifest.json", "images.tar.gz"))
-    require(set(directory.iterdir()) == {manifest, archive} and all(p.is_file() and not p.is_symlink()
-            for p in (manifest, archive)), "Unexpected artifact layout")
-    require(manifest.stat().st_size < 16_384 and archive.stat().st_size < 1_500_000_000,
-            "Artifact exceeds size limit")
     data = read(manifest)
     require(data["version"] == 1 and data["revision"] == revision and
             DIGEST.fullmatch(data["archive_sha256"]) and sha(archive) == data["archive_sha256"],
@@ -470,7 +538,13 @@ def artifact(repository, revision, directory, token_file):
     for name, image in data["images"].items():
         require(image["tag"] == f"local/finanse-{name}:{revision}" and
                 re.fullmatch(r"sha256:[a-f0-9]{64}", image["id"]), "Invalid image pin")
-    return data, archive, ids[0]
+    save(directory / "provenance.json", {
+        "ci": ci, "artifact_id": record["id"], "zip_sha256": record["digest"][7:],
+        "manifest_sha256": sha(manifest), "archive_sha256": data["archive_sha256"],
+        "ci_seconds": round((dt.datetime.fromisoformat(row["updatedAt"])
+                            - dt.datetime.fromisoformat(row["createdAt"])).total_seconds()),
+    })
+    return data, archive, ci
 
 
 def application_scope(paths):
@@ -545,9 +619,16 @@ def production_matches(cfg, baseline):
             "The configured inventory must cover all six production services")
     require(set(cfg["compose"]) | {cfg["env_file"], baseline["override"]} <= set(baseline["files"]),
             "Incomplete production file baseline")
-    require(sha(cfg["active_release"]) == baseline["active_sha256"], "Active release metadata drift")
+    metadata_hash = sha(cfg["active_release"])
+    require(metadata_hash == baseline["active_sha256"],
+            f"Active release metadata drift: expected {baseline['active_sha256']}, observed {metadata_hash}")
     for path, expected in baseline["files"].items():
-        require(sha(path) == expected, f"Production file drift: {path}")
+        observed_hash = sha(path)
+        if path == cfg["env_file"]:
+            require(observed_hash == expected, f"Production file drift: {path}")
+        else:
+            require(observed_hash == expected,
+                    f"Production file drift: {path}, expected {expected}, observed {observed_hash}")
     names = cfg["containers"]
     project_ids = docker("ps", "-aq", "--no-trunc", "--filter",
                          f'label=com.docker.compose.project={cfg["project"]}').decode().splitlines()
@@ -555,8 +636,11 @@ def production_matches(cfg, baseline):
     require(set(project_ids) == {x["Id"] for x in observed.values()}, "Unexpected Compose project containers")
     for service, name in names.items():
         row = observed[name]
-        require([row["Id"], row["Image"]] == baseline["identities"][service]
-                and row["State"]["Running"], f"Production container drift: {service}")
+        actual = [row["Id"], row["Image"]]
+        expected = baseline["identities"][service]
+        require(actual == expected and row["State"]["Running"],
+                f"Production container drift: {service}, expected running {expected}, "
+                f"observed running={row['State']['Running']} {actual}")
     return {s: observed[n] for s, n in names.items()}
 
 
@@ -623,10 +707,10 @@ def worker_logs(name, since):
 # shell commands or from a new interpreter importing the old module.
 WORKER_BRIDGE_COMMAND = [
     "python", "-c",
-    "from app.worker import WorkerSettings; "
-    "from arq.cli import cli; "
-    "WorkerSettings.job_completion_wait = 120; "
-    "cli(['app.worker.WorkerSettings'])",
+    ("from app.worker import WorkerSettings; "
+     "from arq.cli import cli; "
+     "WorkerSettings.job_completion_wait = 120; "
+     "cli(['app.worker.WorkerSettings'])"),
 ]
 
 
@@ -891,6 +975,9 @@ def recover_release(cfg):
         current = sha(live)
         if current == record["baseline"]["active_sha256"]:
             rollback_interrupted(cfg, record)
+            if SHA.fullmatch(record.get("candidate", "")):
+                save(Path(cfg["state"]) / f"attempt-{record['candidate']}.json",
+                     {"candidate": record["candidate"], "stage": "recovery", "status": "rolled_back"})
             return "rolled_back"
         verified = record.get("verified")
         require(verified is not None and current == verified["active_sha256"],
@@ -901,6 +988,88 @@ def recover_release(cfg):
         save(Path(cfg["state"]) / "active.json", verified)
         clear_recovery_journal(cfg)
         return "published"
+
+
+def prepared_descriptor(cfg, revision, supplied):
+    if supplied is not None:
+        return supplied
+    packet = Path(cfg["state"]) / f"plan-{revision}.json"
+    if packet.exists():
+        plan = read(private_file(packet))
+        require(plan["candidate"] == revision, "Prepared candidate mismatch")
+        if plan.get("preflight_descriptor"):
+            return Path(plan["preflight_descriptor"]), plan["preflight_descriptor_sha256"]
+    return None
+
+
+@contextmanager
+def deployment_lock(cfg):
+    with Path(cfg["lock"]).open("r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield lock
+
+
+@contextmanager
+def record_attempt(path, revision, approved_at, wait_seconds, approved_clock):
+    timings = {}
+    report = {"candidate": revision, "approved_at": approved_at, "approval_wait_seconds": wait_seconds,
+              "stage_seconds": timings, "status": "in_progress"}
+    started = approved_clock
+
+    def stage(name):
+        nonlocal started
+        now = time.monotonic()
+        if "stage" in report:
+            timings[report["stage"]] = round(now - started, 2)
+        report["stage"] = name
+        started = now
+        save(path, report)
+
+    try:
+        yield stage, timings
+    except BaseException:
+        report["status"] = "rolled_back" if report.get("stage") == "rolled_back" else "stopped"
+        if "stage" in report:
+            timings[report["stage"]] = round(time.monotonic() - started, 2)
+        save(path, report)
+        raise
+    else:
+        report["status"] = "verified_live"
+        save(path, report)
+
+
+def require_prepared_release(cfg, revision, directory, preflight):
+    packet = Path(cfg["state"]) / f"plan-{revision}.json"
+    if not packet.exists():
+        return
+    plan = read(private_file(packet))
+    require(plan["candidate"] == revision and plan["status"] == "awaiting_approval",
+            "Plan is not ready; run --plan again")
+    require(plan["artifact"] == read(directory / "provenance.json")
+            and plan["baseline_sha256"] == sha(Path(cfg["state"]) / "active.json")
+            and plan["controller_sha256"] == sha(Path(__file__))
+            and plan.get("preflight_descriptor_sha256") == (preflight[1] if preflight else None),
+            "Prepared inputs changed; run --plan again")
+
+
+def release_status(cfg, revision):
+    state = Path(cfg["state"])
+    active = read(trusted(state / "active.json"))
+    journal = recovery_journal(cfg)
+    if journal.exists():
+        return {"status": "recovery_required", "candidate": read(private_file(journal))["candidate"]}
+    if revision == active["revision"]:
+        return {"candidate": revision, "status": "verified_live",
+                "approval_to_verification_seconds": active.get("approval_to_verification_seconds"),
+                "approval_wait_seconds": active.get("approval_wait_seconds"),
+                "stage_seconds": active.get("stage_seconds"), "artifact": active.get("artifact")}
+    path = state / f"attempt-{revision}.json"
+    packet = state / f"plan-{revision}.json"
+    if path.exists() and (not packet.exists() or path.stat().st_mtime_ns >= packet.stat().st_mtime_ns):
+        return read(private_file(path))
+    if packet.exists():
+        return read(private_file(packet))
+    return {"candidate": revision, "status": "unprepared"}
 
 
 def release(cfg, revision, directory, preflight=None):
@@ -915,7 +1084,7 @@ def release(cfg, revision, directory, preflight=None):
     if not assert_scope(cfg, revision, previous, reviewed_preflight=preflight is not None):
         print("Brak zmian aplikacji. Wdrożenie pominięte.")
         return
-    candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
+    candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"], cfg["state"])
     verify_archive(archive, candidate["images"])
     require(candidate["schema"] == baseline["schema"], "Manual release required for schema change")
     single_operator = False
@@ -929,6 +1098,7 @@ def release(cfg, revision, directory, preflight=None):
         feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
         if not single_operator:
             require_postflight_tool(descriptor, feature_plan)
+    require_prepared_release(cfg, revision, directory, preflight)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
                       "rollback": previous, "scope": "backend, worker, frontend; no migrations",
                       "preflight_descriptor_sha256": preflight[1] if preflight else None,
@@ -939,14 +1109,19 @@ def release(cfg, revision, directory, preflight=None):
     if single_operator:
         confirmation = f"{revision} {preflight[1]}"
         prompt = "Wpisz pełny SHA rewizji i SHA-256 deskryptora, oddzielone spacją: "
+    waiting_since = time.monotonic()
     require(input(prompt).strip() == confirmation, "Release not approved")
     approved_at = dt.datetime.now(dt.UTC).isoformat()
     approved_clock = time.monotonic()
+    approval_wait_seconds = round(approved_clock - waiting_since)
 
-    with Path(cfg["lock"]).open("r+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    attempt = state / f"attempt-{revision}.json"
+    with deployment_lock(cfg) as lock, record_attempt(
+        attempt, revision, approved_at, approval_wait_seconds, approved_clock
+    ) as (stage, stage_times):
         require(not recovery_journal(cfg).exists(), "Interrupted release; run finanse-release --recover")
         require(read(active) == baseline, "Release baseline changed")
+        stage("preflight")
         preflight_report = None
         if preflight:
             operator_reference = (
@@ -970,6 +1145,7 @@ def release(cfg, revision, directory, preflight=None):
         if single_operator:
             verify_ingress_configuration(descriptor, feature_plan)
             smoke(cfg, baseline["images"])
+        stage("images")
         docker("load", "-i", str(archive), timeout=180)
         images(candidate["images"])
         images(baseline["images"])
@@ -988,6 +1164,7 @@ def release(cfg, revision, directory, preflight=None):
         backup_args = [cfg["backup_restore"], revision, baseline["schema"], str(destination)]
         if restore_runtime is not None:
             backup_args.append(str(restore_runtime))
+        stage("backup_restore")
         backup = json.loads(run(*backup_args, timeout=960 if restore_runtime is not None else 720))
         if restore_runtime is not None:
             require(backup.get("candidate_runtime") == str(restore_runtime)
@@ -1014,8 +1191,10 @@ def release(cfg, revision, directory, preflight=None):
                   "candidate_override": str(next_override), "candidate_override_sha256": sha(next_override)}
         save(recovery_journal(cfg), record)
         try:
+            stage("switch")
             drain_worker(cfg, undo)
             switch(cfg, next_override, candidate["images"])
+            stage("verification")
             wait_smoke(cfg, candidate["images"], stable)
             for _ in range(6):
                 time.sleep(15)
@@ -1036,12 +1215,14 @@ def release(cfg, revision, directory, preflight=None):
                 if single_operator:
                     save(destination / "ingress-after.json", verify_ingress_configuration(descriptor, feature_plan))
             require(schema(cfg) == baseline["schema"], "Schema changed during rollout")
+            stage("publication")
             updated = {**baseline, "revision": revision, "images": candidate["images"], "override": str(next_override),
                        "identities": {s: [rows[n]["Id"], rows[n]["Image"]] for s, n in cfg["containers"].items()},
                        "files": {**{k: v for k, v in baseline["files"].items() if k != str(undo)},
                                  str(next_override): sha(next_override)},
                        "backup": backup, "previous": previous, "ci": ci,
-                       "approved_at": approved_at,
+                       "approved_at": approved_at, "approval_wait_seconds": approval_wait_seconds,
+                       "artifact": read(directory / "provenance.json"), "stage_seconds": stage_times,
                        "approval_to_verification_seconds": round(time.monotonic() - approved_clock),
                        "started": started, "verified": dt.datetime.now(dt.UTC).isoformat()}
             prior_live = read(live_metadata)
@@ -1081,6 +1262,7 @@ def release(cfg, revision, directory, preflight=None):
         except BaseException:
             if sha(live_metadata) == baseline["active_sha256"]:
                 rollback_interrupted(cfg, record)
+                stage("rolled_back")
                 print("Przywrócono poprzednie obrazy i potwierdzono aktualne ID kontenerów.")
             raise
     print(f"Wdrożono {revision}.")
@@ -1106,7 +1288,7 @@ def plan_release(cfg, revision, directory, preflight=None):
     # Check ancestry and workflow integrity even when the ordinary allowlist
     # would reject the range. Planning must still identify the exact images.
     assert_scope(cfg, revision, previous, reviewed_preflight=True)
-    candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
+    candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"], cfg["state"])
     verify_archive(archive, candidate["images"])
     plan.update(images=candidate["images"], ci=ci, schema_from=baseline["schema"],
                 schema_to=candidate["schema"])
@@ -1133,16 +1315,14 @@ def plan_release(cfg, revision, directory, preflight=None):
                                           "backup_restore", "postflight"]}
 
     def inspect_under_lock():
-        with Path(cfg["lock"]).open("r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with deployment_lock(cfg):
             require(read(Path(cfg["state"]) / "active.json") == baseline, "Release baseline changed")
             report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight)
             if "rebuild_and_verify_runtime" in report["required_gates"] or "restore_runtime_manifest" in desc:
                 require_restore_runtime(desc, revision, cfg["repository"])
 
     def inspect_worker_under_lock():
-        with Path(cfg["lock"]).open("r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with deployment_lock(cfg):
             require(read(Path(cfg["state"]) / "active.json") == baseline, "Release baseline changed")
             require_worker_graceful_stop(cfg)
 
@@ -1165,6 +1345,7 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("/etc/finanse-release/config.json"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Inspect release eligibility without deploying")
+    mode.add_argument("--status", action="store_true", help="Show the last recorded stage for this candidate")
     mode.add_argument("--recover", action="store_true", help="Recover the pinned interrupted release")
     mode.add_argument("--check-backup", action="store_true", help="Validate the backup runtime without a release")
     parser.add_argument("--preflight-descriptor", type=Path, help="Approved private V2 preflight descriptor")
@@ -1192,11 +1373,38 @@ def main():
         check_backup_runtime(Path(cfg["env_file"]).parent)
         print("Backup runtime preflight passed.")
         return
+    if args.status:
+        print(json.dumps(release_status(cfg, args.sha), indent=2))
+        return
     with tempfile.TemporaryDirectory(prefix="finanse-package-") as tmp:
         preflight = ((args.preflight_descriptor, args.preflight_descriptor_sha256)
                      if args.preflight_descriptor is not None else None)
+        preflight = prepared_descriptor(cfg, args.sha, preflight)
         if args.plan:
-            plan = plan_release(cfg, args.sha, Path(tmp), preflight)
+            baseline_hash = sha(Path(cfg["state"]) / "active.json")
+            try:
+                plan = plan_release(cfg, args.sha, Path(tmp), preflight)
+            except CIUnavailable as error:
+                plan = {"candidate": args.sha, "ci": error.run_id, "action": error.status,
+                        "blockers": [str(error)]}
+            except RuntimeError as error:
+                plan = {"candidate": args.sha, "action": "preparation_failed", "blockers": [str(error)]}
+            require(baseline_hash == sha(Path(cfg["state"]) / "active.json"), "Baseline changed; rerun --plan")
+            plan["baseline_sha256"] = baseline_hash
+            if preflight:
+                plan["preflight_descriptor"] = str(preflight[0])
+                plan["preflight_descriptor_sha256"] = preflight[1]
+            provenance = Path(tmp) / "provenance.json"
+            if provenance.exists():
+                plan["artifact"] = read(provenance)
+            if plan.get("action") in {"operator_approval", "app_only"} and not plan["blockers"]:
+                plan["status"] = "awaiting_approval"
+            elif plan["blockers"] and plan["action"] != "waiting_for_ci":
+                plan["status"] = "blocked"
+            else:
+                plan["status"] = plan["action"]
+            receipt = Path(cfg["state"]) / f"plan-{args.sha}.json"
+            save(receipt, plan)
             print(json.dumps(plan, indent=2, sort_keys=True))
             if plan["blockers"]:
                 raise SystemExit(2)
@@ -1207,6 +1415,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
+    except (RuntimeError, OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         # Subprocess output can carry production environment values.
         raise SystemExit(f"STOP: {error}") from None

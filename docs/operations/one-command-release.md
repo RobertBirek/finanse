@@ -1,5 +1,30 @@
 # Jedno polecenie wydania aplikacji
 
+## Przygotowanie i wznowienie wydania
+
+Uruchom `finanse-release <pełny SHA> --plan`. Kontroler wybiera push do
+chronionego `main` dla podanej rewizji. Wynik `waiting_for_ci` i kod 2
+oznaczają, że można ponowić to samo polecenie po zakończeniu CI.
+Wynik `ci_failed` wskazuje nieudany przebieg. Po sukcesie kontroler sprawdza
+identyfikator artefaktu, sumę ZIP z GitHub, manifest i archiwum obrazów.
+Przechowuje jeden zweryfikowany ZIP w prywatnym katalogu stanu i ponownie
+sprawdza jego sumę przed użyciem. Przerwane pobieranie ponawia od początku.
+
+Pakiet do decyzji powstaje w `plan-<SHA>.json` w katalogu stanu.
+Przy wydaniach wymagających deskryptora podaj zatwierdzoną ścieżkę i sumę
+przy pierwszym planowaniu. Kolejne wywołania dla tej rewizji odczytują je
+z pakietu. Gdy stan to `awaiting_approval`, uruchom `finanse-release <pełny SHA>`.
+Zmiana artefaktu, deskryptora, kontrolera lub stanu wyjściowego wymaga
+ponownego `--plan`. Zatwierdzenie wydania następuje w terminalu.
+Kontrole produkcji, kopii, odtworzenia i workera odbywają się przy wdrożeniu.
+
+Polecenie `finanse-release <pełny SHA> --status` odczytuje lokalny zapis.
+Pokazuje ostatni zapisany etap, czas oczekiwania na odpowiedź w terminalu i czasy
+etapów po zgodzie. Czas CI w pakiecie obejmuje czas od utworzenia przebiegu
+do jego zakończenia. Stan `recovery_required` wskazuje dziennik przerwanego
+przełączenia i obowiązującą procedurę `--recover`. Stan `rolled_back` oznacza
+potwierdzony powrót do poprzedniego wydania.
+
 ## Wydanie z jednym operatorem
 
 Ten wariant obsługuje wydanie `app_only` w zakresie `reports_ingress_v1`.
