@@ -117,11 +117,27 @@ def read_preflight_descriptor(descriptor_path, descriptor_sha256):
     return desc
 
 
-def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256):
+def single_operator_receipt_inputs(desc):
+    """Read pinned readiness inputs that cannot authorize a standalone preflight."""
+    raw = private_file(desc["approval"]).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == desc["approval_sha256"], "Preflight receipt inputs changed")
+    receipt = json.loads(raw)
+    require(isinstance(receipt, dict)
+            and set(receipt) == {"version", "bundle_sha256", "toolchain_sha256",
+                                 "review_scope_sha256", "isolated_readiness"}
+            and type(receipt["version"]) is int and receipt["version"] == 2,
+            "Invalid single-operator receipt inputs")
+    return receipt
+
+
+def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256, *,
+                         operator_reference=None):
     """Run the separately approved launcher while the caller owns the deploy lock."""
     desc = read_preflight_descriptor(descriptor_path, descriptor_sha256)
-    if "caddy_config_sha256" in desc:
-        require(sha(private_file(desc["approval"])) == desc["approval_sha256"], "Preflight receipt changed")
+    single_operator = "caddy_config_sha256" in desc
+    if single_operator:
+        require(bool(operator_reference), "Single-operator preflight requires confirmation")
+        receipt_inputs = single_operator_receipt_inputs(desc)
     else:
         require_external_review(desc, revision, candidate)
     python = trusted(desc["python"])
@@ -129,11 +145,20 @@ def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, de
     require(sha(python) == desc["python_sha256"] and sha(launcher) == desc["launcher_sha256"],
             "Preflight launcher or runtime changed")
     require(len(cfg["compose"]) >= 2, "Incomplete Compose configuration")
-    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as temporary:
+        approval = desc["approval"]
+        scratch = temporary
+        if single_operator:
+            root = Path(temporary)
+            scratch = str(root / "scratch")
+            Path(scratch).mkdir(mode=0o700)
+            receipt = root / "receipt.json"
+            save(receipt, {**receipt_inputs, "operator_reference": operator_reference})
+            approval = str(receipt)
         args = [str(python), "-I", "-S", "-B", str(launcher),
                 "--bundle", desc["bundle"], "--bundle-sha256", desc["bundle_sha256"],
                 "--toolchain", desc["toolchain"], "--toolchain-sha256", desc["toolchain_sha256"],
-                "--approval", desc["approval"], "--check", "--repository", desc["repository"],
+                "--approval", approval, "--check", "--repository", desc["repository"],
                 "--candidate", revision, "--active-release", cfg["active_release"],
                 "--approved-inventory", desc["inventory"], "--inventory-sha256", desc["inventory_sha256"],
                 "--project", cfg["project"], "--env-file", cfg["env_file"]]
@@ -897,7 +922,9 @@ def release(cfg, revision, directory, preflight=None):
     if preflight:
         descriptor = read_preflight_descriptor(*preflight)
         single_operator = "caddy_config_sha256" in descriptor
-        if not single_operator:
+        if single_operator:
+            single_operator_receipt_inputs(descriptor)
+        else:
             require_external_review(descriptor, revision, candidate)
         feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
         if not single_operator:
@@ -920,7 +947,13 @@ def release(cfg, revision, directory, preflight=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not recovery_journal(cfg).exists(), "Interrupted release; run finanse-release --recover")
         require(read(active) == baseline, "Release baseline changed")
-        preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
+        preflight_report = None
+        if preflight:
+            operator_reference = (
+                f"finanse-release confirmation {approved_at} {confirmation}" if single_operator else None
+            )
+            preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight,
+                                                    operator_reference=operator_reference)
         if preflight:
             descriptor = read_preflight_descriptor(*preflight)
             require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
@@ -1092,7 +1125,7 @@ def plan_release(cfg, revision, directory, preflight=None):
 
     desc = read_preflight_descriptor(*preflight)
     if "caddy_config_sha256" in desc:
-        require(sha(private_file(desc["approval"])) == desc["approval_sha256"], "Preflight receipt changed")
+        single_operator_receipt_inputs(desc)
         require_feature_plan(cfg, desc, revision, baseline, candidate, ci)
         return {**plan, "action": "operator_approval", "authorization": "single_operator",
                 "preflight_descriptor_sha256": preflight[1],

@@ -49,9 +49,9 @@ class ReleaseTests(unittest.TestCase):
         baseline = {"revision": previous, "schema": "head", "images": {}}
         metadata = {"revision": candidate, "schema": "head", "images": {}}
         config = {"state": "/state", "github": "repo", "github_token_file": "/token"}
-        desc = {"caddy_config_sha256": "1" * 64, "approval_sha256": "pin", "approval": "/receipt"}
+        desc = {"caddy_config_sha256": "1" * 64}
         with (patch.object(release, "trusted", side_effect=Path),
-              patch.object(release, "private_file", side_effect=Path),
+              patch.object(release, "single_operator_receipt_inputs"),
               patch.object(release, "sha", return_value="pin"),
               patch.object(release, "read", return_value=baseline),
               patch.object(release, "read_preflight_descriptor", return_value=desc),
@@ -370,18 +370,38 @@ class ReleaseTests(unittest.TestCase):
             for key in ("external_review", "external_review_sha256", "external_report"):
                 del desc[key]
             receipt = Path(desc["approval"])
-            receipt.write_text("synthetic receipt for fake launcher")
+            receipt_inputs = {"version": 2, "bundle_sha256": pins, "toolchain_sha256": pins,
+                              "review_scope_sha256": pins, "isolated_readiness": {}}
+            receipt.write_text(json.dumps(receipt_inputs))
             receipt.chmod(0o600)
             desc.update({"caddy_config_sha256": pins, "approval_sha256": release.sha(receipt)})
             descriptor.write_text(json.dumps(desc))
+            launcher.write_text(
+                "import json, sys\nfrom pathlib import Path\n"
+                "receipt = Path(sys.argv[sys.argv.index('--approval') + 1])\n"
+                "scratch = Path(sys.argv[sys.argv.index('--scratch-directory') + 1])\n"
+                "assert scratch.is_dir() and not list(scratch.iterdir())\n"
+                "assert receipt.parent == scratch.parent\n"
+                "assert json.loads(receipt.read_text())['operator_reference'] == "
+                "'synthetic tester confirmed exact inputs'\n"
+                "print(" + repr(json.dumps(report)) + ")\n"
+            )
+            desc["launcher_sha256"] = release.sha(launcher)
+            descriptor.write_text(json.dumps(desc))
+            with self.assertRaisesRegex(RuntimeError, "requires confirmation"):
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor))
+            confirmed = {"operator_reference": "synthetic tester confirmed exact inputs"}
             self.assertEqual(release.run_locked_preflight(cfg, candidate_sha, baseline, candidate,
-                                                          descriptor, release.sha(descriptor)), report)
+                                                          descriptor, release.sha(descriptor), **confirmed), report)
             launcher.write_text("print('tampered')\n")
             with self.assertRaisesRegex(RuntimeError, "launcher or runtime changed"):
-                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor, release.sha(descriptor))
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor), **confirmed)
             receipt.write_text("changed")
-            with self.assertRaisesRegex(RuntimeError, "Preflight receipt changed"):
-                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor, release.sha(descriptor))
+            with self.assertRaisesRegex(RuntimeError, "Preflight receipt inputs changed"):
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor), **confirmed)
             desc["external_report"] = str(external_report)
             descriptor.write_text(json.dumps(desc))
             with self.assertRaisesRegex(RuntimeError, "Invalid preflight descriptor"):
@@ -395,7 +415,8 @@ class ReleaseTests(unittest.TestCase):
             lock_path = Path(tmp) / "deploy.lock"
             lock_path.touch()
             cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token"}
-            def blocked_under_lock(*args):
+            def blocked_under_lock(*args, operator_reference):
+                self.assertIn(f"{candidate_sha} {'1' * 64}", operator_reference)
                 with lock_path.open("r+") as other, self.assertRaises(BlockingIOError):
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 raise RuntimeError("blocked preflight")
@@ -406,6 +427,7 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "verify_archive"),
                   patch.object(release, "read_preflight_descriptor",
                                return_value={"caddy_config_sha256": "2" * 64}),
+                  patch.object(release, "single_operator_receipt_inputs"),
                   patch.object(release, "require_external_review") as external_review,
                   patch.object(release, "require_feature_plan", return_value={}),
                   patch.object(release, "require_postflight_tool"),
@@ -511,6 +533,7 @@ class ReleaseTests(unittest.TestCase):
                             patch.object(release, "verify_archive"),
                             patch.object(release, "read_preflight_descriptor",
                                          return_value={"caddy_config_sha256": "2" * 64}),
+                            patch.object(release, "single_operator_receipt_inputs"),
                             patch.object(release, "require_external_review"),
                             patch.object(release, "require_feature_plan", return_value={}),
                             patch.object(release, "require_postflight_tool"),

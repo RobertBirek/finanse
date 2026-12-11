@@ -7,15 +7,17 @@ Użyj wdrożonego kontrolera w wersji kontraktu 3 i standardowego deskryptora
 V2. W miejsce pól `external_review`, `external_review_sha256` i
 `external_report` podaj `caddy_config_sha256` oraz `approval_sha256`.
 Pierwsze pole przypina zaakceptowany stan pliku `/etc/caddy/Caddyfile` w
-kontenerze `caddy`. Drugie przypina dokładne bajty prywatnego receipt V2.
+kontenerze `caddy`. Drugie przypina prywatny plik wskazany w polu `approval`.
+Ten plik zawiera wszystkie pola receipt V2 poza `operator_reference`.
 Warianty deskryptora są rozłączne.
 
 Operator może sam przejrzeć pochodzenie spisu, zmiany narzędzi, dowody CI,
 readiness, próbę funkcji oraz zakres przekazany narzędziu postflight.
 Suma Caddyfile i tożsamości ingressu muszą pochodzić z potwierdzonego stanu
 oczekiwanego. Rozbieżność z bieżącą konfiguracją zatrzymuje wydanie.
-Operator dokumentuje zgodę na odczyt i dokładne wejścia w receipt V2
-przed jego użyciem. Osobnej zgody na zakres wymagają instalacja nowych
+Kontroler po potwierdzeniu operatora tworzy tymczasowy receipt V2 z datą,
+pełną rewizją i sumą deskryptora w `operator_reference`. Launcher sprawdza
+receipt przy odczycie pod blokadą. Osobnej zgody na zakres wymagają instalacja nowych
 narzędzi, dostęp do wskazanego konta oraz wcześniejsza zmiana konfiguracji
 workera. Dopuszczalność izolacji przeglądarki również podlega ocenie operatora.
 
