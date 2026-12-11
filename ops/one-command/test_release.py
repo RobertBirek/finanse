@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import unittest
+import zipfile
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,105 @@ GATES = ["external_configuration_scope_review", "approval", "ci_build", "verify_
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_incomplete_or_failed_ci_never_downloads(self):
+        rev = "a" * 40
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            token = root / "token"
+            token.write_text("a" * 20)
+            token.chmod(0o600)
+            for status, conclusion, expected in (("queued", "", "waiting_for_ci"),
+                                                  ("completed", "failure", "ci_failed")):
+                row = {"databaseId": 10, "headSha": rev, "status": status, "conclusion": conclusion}
+                with (patch.object(release, "trusted", side_effect=Path),
+                      patch.object(release, "run", return_value=json.dumps([row])) as gh,
+                      self.assertRaises(release.CIUnavailable) as stopped):
+                    release.artifact("repo", rev, root, token, root)
+                self.assertEqual(stopped.exception.status, expected)
+                self.assertEqual(gh.call_count, 1)
+                self.assertFalse((root / "artifact-cache").exists())
+
+    def test_interrupted_download_then_resume_and_reject_wrong_zip(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            valid = root / "fixture.zip"
+            with zipfile.ZipFile(valid, "w") as fixture:
+                fixture.writestr("manifest.json", "{}")
+                fixture.writestr("images.tar.gz", "images")
+            payload = valid.read_bytes()
+            cache = root / "cache"
+
+            def download(*_args, stdout, **_kwargs):
+                stdout.write(payload)
+                return subprocess.CompletedProcess([], 0)
+
+            def prepare(number, digest):
+                unpacked = root / str(number)
+                unpacked.mkdir()
+                release.cached_package(cache, "repo", 42, digest, len(payload), {}, unpacked)
+                self.assertEqual((unpacked / "images.tar.gz").read_bytes(), b"images")
+
+            with (patch.object(release.subprocess, "run", side_effect=subprocess.TimeoutExpired("gh", 10)),
+                  self.assertRaises(subprocess.TimeoutExpired)):
+                prepare(0, release.sha(valid))
+            self.assertFalse((cache / "artifact.zip").exists())
+            with patch.object(release.subprocess, "run", side_effect=download) as gh:
+                prepare(1, release.sha(valid))
+                prepare(2, release.sha(valid))
+                gh.assert_called_once()
+                with self.assertRaisesRegex(RuntimeError, "digest or size mismatch"):
+                    prepare(3, "0" * 64)
+            self.assertEqual(release.sha(cache / "artifact.zip"), release.sha(valid))
+
+    def test_approval_clock_survives_replanning_only_for_identical_inputs(self):
+        plan = {"status": "awaiting_approval", "artifact": 10}
+        with TemporaryDirectory() as tmp, patch.object(release, "private_file", side_effect=Path):
+            path = Path(tmp) / "plan.json"
+            release.save(path, {**plan, "ready_since": "2026-01-01T00:00:00+00:00"})
+            release.save_prepared_plan(path, dict(plan))
+            self.assertEqual(release.read(path)["ready_since"], "2026-01-01T00:00:00+00:00")
+            release.save_prepared_plan(path, {**plan, "artifact": 11})
+            self.assertNotEqual(release.read(path)["ready_since"], "2026-01-01T00:00:00+00:00")
+            release.save_prepared_plan(path, {"status": "blocked"})
+            self.assertNotIn("ready_since", release.read(path))
+
+    def test_prepared_plan_rejects_replaced_artifact_and_changed_baseline(self):
+        rev = "a" * 40
+        with TemporaryDirectory() as tmp, patch.object(release, "private_file", side_effect=Path):
+            root, cfg = Path(tmp), {"state": tmp}
+            release.save(root / "active.json", {"revision": "old"})
+            packet = {"candidate": rev, "status": "awaiting_approval", "artifact": {"artifact_id": 41},
+                      "baseline_sha256": release.sha(root / "active.json"),
+                      "controller_sha256": release.sha(release.__file__)}
+            release.save(root / f"plan-{rev}.json", packet)
+            release.save(root / "provenance.json", packet["artifact"])
+            release.require_prepared_release(cfg, rev, root, None)
+            release.save(root / "provenance.json", {"artifact_id": 42})
+            with self.assertRaisesRegex(RuntimeError, "Prepared inputs changed"):
+                release.require_prepared_release(cfg, rev, root, None)
+            release.save(root / "provenance.json", packet["artifact"])
+            release.save(root / "active.json", {"revision": "new"})
+            with self.assertRaisesRegex(RuntimeError, "Prepared inputs changed"):
+                release.require_prepared_release(cfg, rev, root, None)
+
+    def test_status_distinguishes_stopped_rollback_and_pending_recovery(self):
+        rev = "b" * 40
+        with (TemporaryDirectory() as tmp, patch.object(release, "trusted", side_effect=Path),
+              patch.object(release, "private_file", side_effect=Path)):
+            root, cfg = Path(tmp), {"state": tmp}
+            release.save(root / "active.json", {"revision": "old"})
+            for stage, status in (("backup_restore", "stopped"), ("rolled_back", "rolled_back")):
+                with (self.assertRaises(RuntimeError),
+                      release.record_attempt(root / f"attempt-{rev}.json", rev, "now", 3,
+                                             release.time.monotonic()) as (record, _)):
+                    record(stage)
+                    raise RuntimeError("an internal detail that should stay private")
+                report = release.release_status(cfg, rev)
+                self.assertEqual((report["status"], report["stage"]), (status, stage))
+                self.assertNotIn("internal detail", json.dumps(report))
+            release.save(release.recovery_journal(cfg), {"candidate": rev})
+            self.assertEqual(release.release_status(cfg, rev)["status"], "recovery_required")
+
     def test_plan_reports_legacy_scope_before_any_runtime_operation(self):
         previous, candidate = "a" * 40, "b" * 40
         baseline = {"revision": previous, "schema": "head", "images": {}}
@@ -576,9 +676,9 @@ class ReleaseTests(unittest.TestCase):
             with (patch.object(release, "private_file", side_effect=Path),
                   patch.object(release, "schema", return_value="head"),
                   patch.object(release, "production_matches"),
-                  patch.object(release, "smoke", side_effect=RuntimeError("bad health"))):
-                with self.assertRaisesRegex(RuntimeError, "bad health"):
-                    release.recover_release(cfg)
+                  patch.object(release, "smoke", side_effect=RuntimeError("bad health")),
+                  self.assertRaisesRegex(RuntimeError, "bad health")):
+                release.recover_release(cfg)
             self.assertTrue(journal.exists())
             self.assertFalse((root / "active.json").exists())
             with (patch.object(release, "private_file", side_effect=Path),
@@ -592,9 +692,9 @@ class ReleaseTests(unittest.TestCase):
     def test_legacy_worker_reports_the_initial_transition(self):
         cfg = {"containers": {"worker": "worker"}}
         with (patch.object(release, "docker", return_value=b"0\n") as docker,
-              patch.object(release, "inspect", return_value=[{"Config": {"Cmd": ["arq"]}}])):
-            with self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition"):
-                release.require_worker_graceful_stop(cfg)
+              patch.object(release, "inspect", return_value=[{"Config": {"Cmd": ["arq"]}}]),
+              self.assertRaisesRegex(RuntimeError, "one-time graceful-stop transition")):
+            release.require_worker_graceful_stop(cfg)
         self.assertEqual(docker.call_args.args[:4], ("exec", "worker", "python", "-B"))
 
     def test_worker_bridge_requires_the_exact_start_command(self):
@@ -616,13 +716,12 @@ class ReleaseTests(unittest.TestCase):
 
     def test_worker_lease_probe_rejects_invalid_redis_responses(self):
         cfg = {"containers": {"redis": "redis"}}
-        with patch.object(release, "docker", return_value=b"ERR probe failed\n"):
-            with self.assertRaisesRegex(RuntimeError, "Invalid Redis lease response"):
-                release.worker_in_progress(cfg)
-        with patch.object(release, "docker",
-                          side_effect=[b"arq:in-progress:cron:dispatch:123\n", b"WRONGTYPE\n"]):
-            with self.assertRaisesRegex(RuntimeError, "Invalid Redis queue response"):
-                release.worker_in_progress(cfg)
+        with (patch.object(release, "docker", return_value=b"ERR probe failed\n"),
+              self.assertRaisesRegex(RuntimeError, "Invalid Redis lease response")):
+            release.worker_in_progress(cfg)
+        with (patch.object(release, "docker", side_effect=[b"arq:in-progress:cron:dispatch:123\n", b"WRONGTYPE\n"]),
+              self.assertRaisesRegex(RuntimeError, "Invalid Redis queue response")):
+            release.worker_in_progress(cfg)
 
     def test_worker_drain_rejects_cancelled_jobs(self):
         cfg = {"containers": {"worker": "worker", "redis": "redis"}}
@@ -632,9 +731,9 @@ class ReleaseTests(unittest.TestCase):
               patch.object(release, "require_worker_graceful_stop"),
               patch.object(release, "worker_logs",
                            return_value=[b"wait complete 1 ongoing to cancel"]),
-              patch.object(release, "compose") as compose):
-            with self.assertRaisesRegex(RuntimeError, "all active jobs completed"):
-                release.drain_worker(cfg, "/override")
+              patch.object(release, "compose") as compose,
+              self.assertRaisesRegex(RuntimeError, "all active jobs completed")):
+            release.drain_worker(cfg, "/override")
         compose.assert_called_once_with(cfg, "/override", "stop", "-t", "125", "worker", timeout=140)
 
     def test_backup_preflight_checks_script_and_its_git_checkout_without_running_backup(self):
