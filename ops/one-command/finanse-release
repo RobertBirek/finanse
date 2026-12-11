@@ -7,6 +7,7 @@ import copy
 import datetime as dt
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -48,7 +49,7 @@ def read(path):
     return json.loads(Path(path).read_bytes())
 
 
-PREFLIGHT_CONTRACT_VERSION = 2
+PREFLIGHT_CONTRACT_VERSION = 3
 REQUIRED_APP_GATES = frozenset({
     "external_configuration_scope_review", "approval", "ci_build",
     "verify_release", "backup_restore", "fenced_retention",
@@ -100,36 +101,64 @@ def read_preflight_descriptor(descriptor_path, descriptor_sha256):
     keys = {"python", "python_sha256", "bundle", "launcher_sha256", "bundle_sha256",
             "toolchain", "toolchain_sha256", "approval", "inventory", "inventory_sha256",
             "scope", "scope_sha256", "review_report", "readiness_report", "repository",
-            "postgres_service", "external_review", "external_review_sha256", "external_report",
+            "postgres_service",
             "verifier", "verifier_sha256", "feature_plan", "feature_plan_sha256",
             "postflight_tool", "postflight_tool_sha256"}
     runtime_keys = {"restore_runtime_manifest", "restore_runtime_manifest_sha256"}
+    single_operator = isinstance(desc, dict) and "caddy_config_sha256" in desc
+    configuration_keys = ({"caddy_config_sha256", "approval_sha256"} if single_operator
+                          else {"external_review", "external_review_sha256", "external_report"})
+    keys |= configuration_keys
     require(isinstance(desc, dict) and set(desc) in (keys, keys | runtime_keys),
             "Invalid preflight descriptor")
-    for key in ("python_sha256", "launcher_sha256", "bundle_sha256", "toolchain_sha256",
-                "inventory_sha256", "scope_sha256", "external_review_sha256", "verifier_sha256",
-                "feature_plan_sha256", "postflight_tool_sha256", "restore_runtime_manifest_sha256"):
-        if key == "restore_runtime_manifest_sha256" and key not in desc:
-            continue
+    for key in sorted(k for k in desc if k.endswith("_sha256")):
         require(isinstance(desc[key], str) and DIGEST.fullmatch(desc[key]) is not None,
                 "Invalid preflight pin")
     return desc
 
 
-def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256):
+def single_operator_receipt_inputs(desc):
+    """Read pinned readiness inputs that cannot authorize a standalone preflight."""
+    raw = private_file(desc["approval"]).read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == desc["approval_sha256"], "Preflight receipt inputs changed")
+    receipt = json.loads(raw)
+    require(isinstance(receipt, dict)
+            and set(receipt) == {"version", "bundle_sha256", "toolchain_sha256",
+                                 "review_scope_sha256", "isolated_readiness"}
+            and type(receipt["version"]) is int and receipt["version"] == 2,
+            "Invalid single-operator receipt inputs")
+    return receipt
+
+
+def run_locked_preflight(cfg, revision, baseline, candidate, descriptor_path, descriptor_sha256, *,
+                         operator_reference=None):
     """Run the separately approved launcher while the caller owns the deploy lock."""
     desc = read_preflight_descriptor(descriptor_path, descriptor_sha256)
-    require_external_review(desc, revision, candidate)
+    single_operator = "caddy_config_sha256" in desc
+    if single_operator:
+        require(bool(operator_reference), "Single-operator preflight requires confirmation")
+        receipt_inputs = single_operator_receipt_inputs(desc)
+    else:
+        require_external_review(desc, revision, candidate)
     python = trusted(desc["python"])
     launcher = trusted(Path(desc["bundle"]) / "preflight_launcher.py")
     require(sha(python) == desc["python_sha256"] and sha(launcher) == desc["launcher_sha256"],
             "Preflight launcher or runtime changed")
     require(len(cfg["compose"]) >= 2, "Incomplete Compose configuration")
-    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="finanse-locked-preflight-") as temporary:
+        approval = desc["approval"]
+        scratch = temporary
+        if single_operator:
+            root = Path(temporary)
+            scratch = str(root / "scratch")
+            Path(scratch).mkdir(mode=0o700)
+            receipt = root / "receipt.json"
+            save(receipt, {**receipt_inputs, "operator_reference": operator_reference})
+            approval = str(receipt)
         args = [str(python), "-I", "-S", "-B", str(launcher),
                 "--bundle", desc["bundle"], "--bundle-sha256", desc["bundle_sha256"],
                 "--toolchain", desc["toolchain"], "--toolchain-sha256", desc["toolchain_sha256"],
-                "--approval", desc["approval"], "--check", "--repository", desc["repository"],
+                "--approval", approval, "--check", "--repository", desc["repository"],
                 "--candidate", revision, "--active-release", cfg["active_release"],
                 "--approved-inventory", desc["inventory"], "--inventory-sha256", desc["inventory_sha256"],
                 "--project", cfg["project"], "--env-file", cfg["env_file"]]
@@ -168,6 +197,34 @@ def require_external_review(desc, revision, candidate):
             "External review mismatch")
     report = private_file(desc["external_report"])
     require(sha(report) == review["report_sha256"], "External review report changed")
+
+
+def verify_ingress_configuration(desc, plan):
+    """Compare the live ingress with the operator's pinned expected state."""
+    frontend = plan["frontend_container"]
+    caddy_id = plan["caddy_id"]
+    network_name = plan["ingress_network_name"]
+    require(network_name == "finanse_ingress", "Unsupported ingress network")
+    services = {row["Name"].lstrip("/"): row for row in inspect("caddy", frontend, plan["backend_container"])}
+    caddy, frontend_row, backend = services["caddy"], services[frontend], services[plan["backend_container"]]
+    require(caddy["Id"] == caddy_id and caddy["State"]["Running"]
+            and frontend_row["State"]["Running"] and backend["State"]["Running"],
+            "Ingress service identity mismatch")
+    network, = json.loads(docker("network", "inspect", plan["ingress_network_id"]))
+    members = network["Containers"]
+    require(network["Id"] == plan["ingress_network_id"] and network["Name"] == network_name
+            and set(members) == {caddy_id, frontend_row["Id"]} and backend["Id"] not in members,
+            "Ingress network membership mismatch")
+    address = str(ipaddress.IPv4Interface(members[caddy_id]["IPv4Address"]).ip)
+    dns = docker("exec", frontend_row["Id"], "getent", "ahostsv4", "caddy").decode()
+    resolved = {fields[0] for line in dns.splitlines() if len(fields := line.split()) >= 2
+                and fields[1] == "STREAM"}
+    require(resolved == {address}, "Caddy DNS mismatch")
+    config = docker("exec", caddy_id, "sha256sum", "/etc/caddy/Caddyfile").split()
+    require(config == [desc["caddy_config_sha256"].encode(), b"/etc/caddy/Caddyfile"],
+            "Caddy configuration changed")
+    return {"caddy_id": caddy_id, "ingress_network_id": network["Id"],
+            "caddy_config_sha256": desc["caddy_config_sha256"]}
 
 
 def require_feature_plan(cfg, desc, revision, baseline, candidate, ci):
@@ -861,17 +918,28 @@ def release(cfg, revision, directory, preflight=None):
     candidate, archive, ci = artifact(cfg["github"], revision, directory, cfg["github_token_file"])
     verify_archive(archive, candidate["images"])
     require(candidate["schema"] == baseline["schema"], "Manual release required for schema change")
+    single_operator = False
     if preflight:
         descriptor = read_preflight_descriptor(*preflight)
-        require_external_review(descriptor, revision, candidate)
+        single_operator = "caddy_config_sha256" in descriptor
+        if single_operator:
+            single_operator_receipt_inputs(descriptor)
+        else:
+            require_external_review(descriptor, revision, candidate)
         feature_plan = require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci)
-        require_postflight_tool(descriptor, feature_plan)
+        if not single_operator:
+            require_postflight_tool(descriptor, feature_plan)
     print(json.dumps({"revision": revision, "images": candidate["images"], "ci": ci,
                       "rollback": previous, "scope": "backend, worker, frontend; no migrations",
-                      "preflight_descriptor_sha256": preflight[1] if preflight else None},
+                      "preflight_descriptor_sha256": preflight[1] if preflight else None,
+                      "authorization": "single_operator" if single_operator else "standard"},
                      indent=2), flush=True)
-    require(input("Wpisz pełny SHA, aby zatwierdzić wydanie: ").strip() == revision,
-            "Release not approved")
+    confirmation = revision
+    prompt = "Wpisz pełny SHA, aby zatwierdzić wydanie: "
+    if single_operator:
+        confirmation = f"{revision} {preflight[1]}"
+        prompt = "Wpisz pełny SHA rewizji i SHA-256 deskryptora, oddzielone spacją: "
+    require(input(prompt).strip() == confirmation, "Release not approved")
     approved_at = dt.datetime.now(dt.UTC).isoformat()
     approved_clock = time.monotonic()
 
@@ -879,7 +947,13 @@ def release(cfg, revision, directory, preflight=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not recovery_journal(cfg).exists(), "Interrupted release; run finanse-release --recover")
         require(read(active) == baseline, "Release baseline changed")
-        preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight) if preflight else None
+        preflight_report = None
+        if preflight:
+            operator_reference = (
+                f"finanse-release confirmation {approved_at} {confirmation}" if single_operator else None
+            )
+            preflight_report = run_locked_preflight(cfg, revision, baseline, candidate, *preflight,
+                                                    operator_reference=operator_reference)
         if preflight:
             descriptor = read_preflight_descriptor(*preflight)
             require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
@@ -893,6 +967,9 @@ def release(cfg, revision, directory, preflight=None):
         require(schema(cfg) == baseline["schema"], "Production schema drift")
         check_backup_runtime(Path(cfg["env_file"]).parent)
         require_worker_graceful_stop(cfg)
+        if single_operator:
+            verify_ingress_configuration(descriptor, feature_plan)
+            smoke(cfg, baseline["images"])
         docker("load", "-i", str(archive), timeout=180)
         images(candidate["images"])
         images(baseline["images"])
@@ -924,6 +1001,11 @@ def release(cfg, revision, directory, preflight=None):
         require(read(active) == baseline, "Release baseline changed")
         current = production_matches(cfg, baseline)
         require(schema(cfg) == baseline["schema"], "Schema drift")
+        if single_operator:
+            require(feature_plan == require_feature_plan(cfg, descriptor, revision, baseline, candidate, ci),
+                    "Feature plan changed")
+            require_postflight_tool(descriptor, feature_plan)
+            save(destination / "ingress-before.json", verify_ingress_configuration(descriptor, feature_plan))
         stable = {s: [current[s]["Id"], current[s]["Image"], current[s]["State"]["StartedAt"]]
                   for s in set(current) - set(SERVICES)}
         started = dt.datetime.now(dt.UTC).isoformat()
@@ -951,6 +1033,8 @@ def release(cfg, revision, directory, preflight=None):
                 postflight = run_reviewed_postflight(descriptor, feature_plan, candidate, ci, lock.fileno())
                 save(destination / "postflight.json", postflight)
                 rows = smoke(cfg, candidate["images"], stable)
+                if single_operator:
+                    save(destination / "ingress-after.json", verify_ingress_configuration(descriptor, feature_plan))
             require(schema(cfg) == baseline["schema"], "Schema changed during rollout")
             updated = {**baseline, "revision": revision, "images": candidate["images"], "override": str(next_override),
                        "identities": {s: [rows[n]["Id"], rows[n]["Image"]] for s, n in cfg["containers"].items()},
@@ -980,6 +1064,10 @@ def release(cfg, revision, directory, preflight=None):
                 meta["image_verification_sha256"] = sha(destination / "image-verification.json")
                 meta["feature_plan_sha256"] = descriptor["feature_plan_sha256"]
                 meta["postflight_sha256"] = sha(destination / "postflight.json")
+                if single_operator:
+                    meta["authorization"] = "single_operator"
+                    meta["ingress_before_sha256"] = sha(destination / "ingress-before.json")
+                    meta["ingress_after_sha256"] = sha(destination / "ingress-after.json")
             next_live = live_metadata.parent / f".active-release-{revision}.json"
             save(next_live, meta)
             updated["active_sha256"] = sha(next_live)
@@ -1036,6 +1124,13 @@ def plan_release(cfg, revision, directory, preflight=None):
         return {**plan, "action": "app_only" if changed else "no_rollout"}
 
     desc = read_preflight_descriptor(*preflight)
+    if "caddy_config_sha256" in desc:
+        single_operator_receipt_inputs(desc)
+        require_feature_plan(cfg, desc, revision, baseline, candidate, ci)
+        return {**plan, "action": "operator_approval", "authorization": "single_operator",
+                "preflight_descriptor_sha256": preflight[1],
+                "checks_after_approval": ["locked_preflight", "ingress", "image_verification",
+                                          "backup_restore", "postflight"]}
 
     def inspect_under_lock():
         with Path(cfg["lock"]).open("r+") as lock:

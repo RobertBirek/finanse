@@ -44,6 +44,29 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("Manual release required for backend/requirements.txt", result["blockers"])
         docker.assert_not_called()
 
+    def test_single_operator_plan_keeps_production_reads_behind_confirmation(self):
+        previous, candidate = "a" * 40, "b" * 40
+        baseline = {"revision": previous, "schema": "head", "images": {}}
+        metadata = {"revision": candidate, "schema": "head", "images": {}}
+        config = {"state": "/state", "github": "repo", "github_token_file": "/token"}
+        desc = {"caddy_config_sha256": "1" * 64}
+        with (patch.object(release, "trusted", side_effect=Path),
+              patch.object(release, "single_operator_receipt_inputs"),
+              patch.object(release, "sha", return_value="pin"),
+              patch.object(release, "read", return_value=baseline),
+              patch.object(release, "read_preflight_descriptor", return_value=desc),
+              patch.object(release, "assert_scope", return_value=True),
+              patch.object(release, "artifact", return_value=(metadata, Path("/archive"), 42)),
+              patch.object(release, "verify_archive"),
+              patch.object(release, "require_feature_plan"),
+              patch.object(release, "run_locked_preflight") as preflight,
+              patch.object(release, "docker") as docker):
+            result = release.plan_release(config, candidate, Path("/artifact"), ("/descriptor", "2" * 64))
+        self.assertEqual(result["action"], "operator_approval")
+        self.assertEqual(result["preflight_descriptor_sha256"], "2" * 64)
+        docker.assert_not_called()
+        preflight.assert_not_called()
+
     def test_classifier_dependency_gate_reaches_controller(self):
         path = Path(__file__).resolve().parents[1] / "release_preflight_policy.py"
         spec = importlib.util.spec_from_file_location("release_contract_policy", path)
@@ -159,6 +182,35 @@ class ReleaseTests(unittest.TestCase):
             review["image_ids"]["worker"] = "different"
             with self.assertRaisesRegex(RuntimeError, "External review mismatch"):
                 release.require_external_review(desc, "a" * 40, candidate)
+
+    def test_single_operator_uses_pinned_ingress_and_detects_drift(self):
+        caddy_id, frontend_id, backend_id, network_id = (x * 64 for x in "abcd")
+        plan = {"frontend_container": "frontend", "backend_container": "backend", "caddy_id": caddy_id,
+                "ingress_network_name": "finanse_ingress", "ingress_network_id": network_id}
+        config_sha = "1" * 64
+        desc = {"caddy_config_sha256": config_sha}
+        containers = [{"Name": "/" + name, "Id": identifier, "State": {"Running": True}}
+                      for name, identifier in (("backend", backend_id), ("caddy", caddy_id),
+                                               ("frontend", frontend_id))]
+        network = {"Id": network_id, "Name": "finanse_ingress",
+                   "Containers": {caddy_id: {"IPv4Address": "192.0.2.1/24"}, frontend_id: {}}}
+        dns = b"192.0.2.1 STREAM caddy\n192.0.2.1 DGRAM caddy\n"
+        pin = f"{config_sha}  /etc/caddy/Caddyfile\n".encode()
+        with patch.object(release, "inspect", return_value=containers):
+            for result, expected in (
+                ((json.dumps([network]).encode(), dns, pin), None),
+                ((json.dumps([network]).encode(), dns + b"192.0.2.2 STREAM caddy\n", pin), "Caddy DNS mismatch"),
+                ((json.dumps([network]).encode(), dns, b"wrong"), "Caddy configuration changed"),
+                ((json.dumps([{**network, "Containers": {**network["Containers"], backend_id: {}}}]).encode(),),
+                 "Ingress network membership mismatch"),
+            ):
+                with self.subTest(expected=expected), patch.object(release, "docker", side_effect=result):
+                    if expected:
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            release.verify_ingress_configuration(desc, plan)
+                    else:
+                        self.assertEqual(release.verify_ingress_configuration(desc, plan), {
+                            "caddy_id": caddy_id, "ingress_network_id": network_id, "caddy_config_sha256": config_sha})
 
     def test_feature_plan_binds_scope_images_and_independent_synthetic_evidence(self):
         candidate_sha, previous = "a" * 40, "b" * 40
@@ -315,9 +367,45 @@ class ReleaseTests(unittest.TestCase):
                    "project": "finanse", "env_file": "/private/env"}
             self.assertEqual(release.run_locked_preflight(cfg, candidate_sha, baseline, candidate,
                                                           descriptor, release.sha(descriptor)), report)
+            for key in ("external_review", "external_review_sha256", "external_report"):
+                del desc[key]
+            receipt = Path(desc["approval"])
+            receipt_inputs = {"version": 2, "bundle_sha256": pins, "toolchain_sha256": pins,
+                              "review_scope_sha256": pins, "isolated_readiness": {}}
+            receipt.write_text(json.dumps(receipt_inputs))
+            receipt.chmod(0o600)
+            desc.update({"caddy_config_sha256": pins, "approval_sha256": release.sha(receipt)})
+            descriptor.write_text(json.dumps(desc))
+            launcher.write_text(
+                "import json, sys\nfrom pathlib import Path\n"
+                "receipt = Path(sys.argv[sys.argv.index('--approval') + 1])\n"
+                "scratch = Path(sys.argv[sys.argv.index('--scratch-directory') + 1])\n"
+                "assert scratch.is_dir() and not list(scratch.iterdir())\n"
+                "assert receipt.parent == scratch.parent\n"
+                "assert json.loads(receipt.read_text())['operator_reference'] == "
+                "'synthetic tester confirmed exact inputs'\n"
+                "print(" + repr(json.dumps(report)) + ")\n"
+            )
+            desc["launcher_sha256"] = release.sha(launcher)
+            descriptor.write_text(json.dumps(desc))
+            with self.assertRaisesRegex(RuntimeError, "requires confirmation"):
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor))
+            confirmed = {"operator_reference": "synthetic tester confirmed exact inputs"}
+            self.assertEqual(release.run_locked_preflight(cfg, candidate_sha, baseline, candidate,
+                                                          descriptor, release.sha(descriptor), **confirmed), report)
             launcher.write_text("print('tampered')\n")
             with self.assertRaisesRegex(RuntimeError, "launcher or runtime changed"):
-                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor, release.sha(descriptor))
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor), **confirmed)
+            receipt.write_text("changed")
+            with self.assertRaisesRegex(RuntimeError, "Preflight receipt inputs changed"):
+                release.run_locked_preflight(cfg, candidate_sha, baseline, candidate, descriptor,
+                                             release.sha(descriptor), **confirmed)
+            desc["external_report"] = str(external_report)
+            descriptor.write_text(json.dumps(desc))
+            with self.assertRaisesRegex(RuntimeError, "Invalid preflight descriptor"):
+                release.read_preflight_descriptor(descriptor, release.sha(descriptor))
 
     def test_preflight_failure_under_lock_prevents_any_docker_mutation(self):
         candidate_sha, previous = "a" * 40, "b" * 40
@@ -327,7 +415,8 @@ class ReleaseTests(unittest.TestCase):
             lock_path = Path(tmp) / "deploy.lock"
             lock_path.touch()
             cfg = {"state": tmp, "lock": str(lock_path), "github": "repo", "github_token_file": "/token"}
-            def blocked_under_lock(*args):
+            def blocked_under_lock(*args, operator_reference):
+                self.assertIn(f"{candidate_sha} {'1' * 64}", operator_reference)
                 with lock_path.open("r+") as other, self.assertRaises(BlockingIOError):
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 raise RuntimeError("blocked preflight")
@@ -336,17 +425,23 @@ class ReleaseTests(unittest.TestCase):
                   patch.object(release, "assert_scope", return_value=True),
                   patch.object(release, "artifact", return_value=(candidate, Path("/archive"), 1)),
                   patch.object(release, "verify_archive"),
-                  patch.object(release, "read_preflight_descriptor", return_value={}),
-                  patch.object(release, "require_external_review"),
+                  patch.object(release, "read_preflight_descriptor",
+                               return_value={"caddy_config_sha256": "2" * 64}),
+                  patch.object(release, "single_operator_receipt_inputs"),
+                  patch.object(release, "require_external_review") as external_review,
                   patch.object(release, "require_feature_plan", return_value={}),
                   patch.object(release, "require_postflight_tool"),
                   patch.object(release, "run_locked_preflight", side_effect=blocked_under_lock),
                   patch.object(release, "docker") as docker,
                   patch.object(release, "production_matches") as production,
-                  patch("builtins.input", return_value=candidate_sha),
+                  patch("builtins.input", return_value=candidate_sha) as confirm,
                   patch("builtins.print")):
+                with self.assertRaisesRegex(RuntimeError, "Release not approved"):
+                    release.release(cfg, candidate_sha, Path(tmp), (Path("/descriptor"), "1" * 64))
+                confirm.return_value = f"{candidate_sha} {'1' * 64}"
                 with self.assertRaisesRegex(RuntimeError, "blocked preflight"):
                     release.release(cfg, candidate_sha, Path(tmp), (Path("/descriptor"), "1" * 64))
+                external_review.assert_not_called()
                 docker.assert_not_called()
                 production.assert_not_called()
 
@@ -436,7 +531,9 @@ class ReleaseTests(unittest.TestCase):
                             patch.object(release, "assert_scope", return_value=True),
                             patch.object(release, "artifact", return_value=(candidate, Path("/archive"), 42)),
                             patch.object(release, "verify_archive"),
-                            patch.object(release, "read_preflight_descriptor", return_value={}),
+                            patch.object(release, "read_preflight_descriptor",
+                                         return_value={"caddy_config_sha256": "2" * 64}),
+                            patch.object(release, "single_operator_receipt_inputs"),
                             patch.object(release, "require_external_review"),
                             patch.object(release, "require_feature_plan", return_value={}),
                             patch.object(release, "require_postflight_tool"),
@@ -453,7 +550,8 @@ class ReleaseTests(unittest.TestCase):
                             patch.object(release, "smoke", return_value={}), patch.object(release.time, "sleep"),
                             patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b'', b'')),
                             patch.object(release, "run_reviewed_postflight", side_effect=RuntimeError("postflight failed")),
-                            patch("builtins.input", return_value=candidate_sha), patch("builtins.print")):
+                            patch.object(release, "verify_ingress_configuration", return_value={}),
+                            patch("builtins.input", return_value=f"{candidate_sha} {'1' * 64}"), patch("builtins.print")):
                     stack.enter_context(ctx)
                 rollback = stack.enter_context(patch.object(release, "rollback_interrupted"))
                 replace = stack.enter_context(patch.object(release.os, "replace"))

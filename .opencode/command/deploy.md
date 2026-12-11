@@ -38,17 +38,23 @@ wydania oraz rozbieżności z zatwierdzonym stanem produkcji.
    Nie zmieniaj właściciela ani `safe.directory`, żeby wymusić przejście.
 2. Wymagaj zatwierdzenia dokładnej rewizji i zakresu wdrożenia. Przejście testów
    lub scalenie PR samo w sobie nie upoważnia do wdrożenia.
-   Po osobnej zgodzie na odczyt rzeczywistego środowiska uruchom readonly
-   przez osobno przejrzany i zaakceptowany launcher V2, zgodnie z sekcją
+   Dla wydania aplikacji w projekcie jednoosobowym użyj wariantu opisanego
+   w „Wydanie z jednym operatorem”. Jedna akceptacja może objąć dokładne
+   obrazy i deskryptor oraz wskazany w nim odczyt pod blokadą. Wymaga
+   dowodów i potwierdzonego stanu oczekiwanego. Odczyt poza tą ścieżką,
+   instalacja narzędzi, migracja i zmiana infrastruktury mają własny zakres zgody.
+   Po uzyskaniu zgody obejmującej odczyt rzeczywistego środowiska uruchom
+   readonly przez przejrzany i zaakceptowany launcher V2, zgodnie z sekcją
    „Read-only release preflight” w procedurze. Nie uruchamiaj checkera z kandydata.
    Najpierw wymagane są dokładne zewnętrzne piny pakietu/runtime, toolchainu,
    opcjonalnego scope proof i prywatny receipt rzeczywistej zgody administratora.
    Lokalny odbiór kodu nie jest zgodą na pakowanie/instalację ani odczyty produkcji.
     Podaj pełne SHA, pełną listę Compose/env/projekt/PG, prywatny scratch0700
-    oraz niezależnie zatwierdzony inventory i jego SHA256. Nie wydawaj inventory
-    z bieżących obserwacji ani nie zmieniaj aktywnych metadanych, aby kontrola przeszła.
+    oraz zatwierdzony inventory i jego SHA256. Oprzyj spis na wcześniejszych
+    dowodach lub zatwierdzonych zmianach. Nie wydawaj inventory z bieżących
+    obserwacji ani nie zmieniaj aktywnych metadanych, aby kontrola przeszła.
     Sam wskaż operatorowi pakiet do przeglądu, dokładny SHA-256 i różnice;
-    brak niezależnego potwierdzenia oznacza STOP. Po autoryzowanej zmianie
+    brak potwierdzonego stanu oczekiwanego oznacza STOP. Po autoryzowanej zmianie
     konfiguracji lub odtworzeniu usług utrwal nowy stan i pełną listę
     zachowanych migratorów, nawet jeśli się nie zmieniła. Nie przenoś zgody
     V2 na inne wejścia lub kandydata.

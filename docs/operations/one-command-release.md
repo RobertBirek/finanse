@@ -1,5 +1,45 @@
 # Jedno polecenie wydania aplikacji
 
+## Wydanie z jednym operatorem
+
+Ten wariant obsługuje wydanie `app_only` w zakresie `reports_ingress_v1`.
+Użyj wdrożonego kontrolera w wersji kontraktu 3 i standardowego deskryptora
+V2. W miejsce pól `external_review`, `external_review_sha256` i
+`external_report` podaj `caddy_config_sha256` oraz `approval_sha256`.
+Pierwsze pole przypina zaakceptowany stan pliku `/etc/caddy/Caddyfile` w
+kontenerze `caddy`. Drugie przypina prywatny plik wskazany w polu `approval`.
+Ten plik zawiera wszystkie pola receipt V2 poza `operator_reference`.
+Warianty deskryptora są rozłączne.
+
+Operator może sam przejrzeć pochodzenie spisu, zmiany narzędzi, dowody CI,
+readiness, próbę funkcji oraz zakres przekazany narzędziu postflight.
+Suma Caddyfile i tożsamości ingressu muszą pochodzić z potwierdzonego stanu
+oczekiwanego. Rozbieżność z bieżącą konfiguracją zatrzymuje wydanie.
+Kontroler po potwierdzeniu operatora tworzy tymczasowy receipt V2 z datą,
+pełną rewizją i sumą deskryptora w `operator_reference`. Launcher sprawdza
+receipt przy odczycie pod blokadą. Osobnej zgody na zakres wymagają instalacja nowych
+narzędzi, dostęp do wskazanego konta oraz wcześniejsza zmiana konfiguracji
+workera. Dopuszczalność izolacji przeglądarki również podlega ocenie operatora.
+
+Uruchom `finanse-release <rewizja> --plan --preflight-descriptor <plik>
+--preflight-descriptor-sha256 <suma>`. Wariant jednoosobowy podaje obrazy,
+rollback i zakres kontroli po akceptacji. Plan nie używa launchera do odczytu
+produkcji. Właściwe wydanie uruchom tymi samymi argumentami bez `--plan`.
+Wpisz razem pełną rewizję i sumę deskryptora wyświetlone przez kontroler.
+To potwierdzenie obejmuje odczyt w ramach wydania i operacje wydania, w tym
+kopię, próbę odtworzenia oraz rollback. Jeśli operator wyraźnie zatwierdził
+te wartości poza terminalem, zachowaj źródło jego zgody razem z pakietem.
+
+Pod blokadą kontroler sprawdza aktualny spis, schemat i gotowość workera.
+Porównuje ID kontenera Caddy, ID i skład dedykowanej sieci, DNS widziany
+z frontendu i sumę Caddyfile. Przed załadowaniem obrazów potwierdza też zdrowie
+HTTPS i odmowę anonimowego dostępu. Dalej sprawdza wyrenderowany Compose,
+odtwarza kopię i ponawia kontrolę ingressu tuż przed przełączeniem. Po
+przełączeniu do publikacji `verified-live` wymagane są zielony postflight
+funkcji wraz z unieważnieniem sesji i ponowna zgodność ingressu. Błąd na tym
+etapie uruchamia rollback. W metadanych wydania pozostają sumy obu raportów
+ingressu.
+
 ## Wydanie z osobno przejrzanym zakresem V2
 
 Dla zakresu wymagającego `/deploy` nie wystarcza domyślna klasyfikacja
@@ -11,7 +51,7 @@ wejścia wymagają osobnego przeglądu i akceptacji. Pominięcie jednej z dwóch
 opcji blokuje wydanie. Bez tych opcji obowiązuje dotychczasowa, węższa
 klasyfikacja zwykłych wydań.
 
-Deskryptor zawiera dokładnie pola `python`, `python_sha256`, `bundle`,
+Deskryptor standardowy zawiera dokładnie pola `python`, `python_sha256`, `bundle`,
 `launcher_sha256`, `bundle_sha256`, `toolchain`, `toolchain_sha256`,
 `approval`, `inventory`, `inventory_sha256`, `scope`, `scope_sha256`,
 `review_report`, `readiness_report`, `repository`, `postgres_service`,
@@ -43,7 +83,7 @@ kopii, próby odtworzenia i rollbacku nadal obowiązują. Zmiana kandydata lub
 wejść unieważnia odpowiednie dowody. Zapisany raport z preflightu jest wiązany
 z metadanymi dopiero po zaliczonym wydaniu.
 
-Plan funkcji i niezależnie przejrzane narzędzie po przełączeniu są obowiązkowe
+Plan funkcji i przejrzane narzędzie po przełączeniu są obowiązkowe
 dla tej ścieżki. Plan 0600 zawiera dokładnie `version`, `candidate`, `image_ids`,
 `ci_run`, posortowane `changed_paths`, `scope`, `account_email`, `caddy_id`,
 `ingress_network_id`, `ingress_network_name`, `backend_container`, `frontend_container`,
@@ -52,8 +92,10 @@ dla tej ścieżki. Plan 0600 zawiera dokładnie `version`, `candidate`, `image_i
 `ca_bundle_sha256` i `review_result`. Obsługiwany zakres
 `reports_ingress_v1` ogranicza zmiany aplikacji do raportów i wskazanych plików
 frontendu ingressu; inne wymagają osobnej procedury. Potwierdzenie przeglądu
-ma wartość `accepted_no_open_critical_or_important` i nie może zostać wystawione
-bez rzeczywistego niezależnego przeglądu. Prywatny dowód syntetyczny wiąże tę
+ma wartość `accepted_no_open_critical_or_important`. W trybie jednoosobowym
+operator używa go po sprawdzeniu przypiętego narzędzia i dowodów funkcji.
+Standardowy deskryptor zachowuje wymóg niezależnego przeglądu.
+Prywatny dowód syntetyczny wiąże tę
 samą rewizję, obrazy i push CI oraz wyniki testu przeglądarki, unieważnienia
 sesji, jej izolacji i syntetycznego testu ingressu.
 
@@ -79,8 +121,8 @@ i nie stanowi gotowego narzędzia produkcyjnego.
 Przed przygotowaniem kopii użyj `finanse-release <pełny SHA> --plan`.
 Polecenie podaje obrazy z właściwego CI, wersję kontraktu, sumę kontrolera,
 cel rollbacku i powody zatrzymania. Uruchomione z checkoutu pokazuje także
-rozbieżność z wersją zainstalowaną na VPS. Z zatwierdzonym deskryptorem V2
-wykonuje odczyt pod blokadą. Kod 2 oznacza niespełniony warunek.
+rozbieżność z wersją zainstalowaną na VPS. Ze standardowym zatwierdzonym
+deskryptorem V2 wykonuje odczyt pod blokadą. Kod 2 oznacza niespełniony warunek.
 
 Dla `rebuild_and_verify_runtime` deskryptor zawiera dodatkowo
 `restore_runtime_manifest` i `restore_runtime_manifest_sha256`.
