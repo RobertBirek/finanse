@@ -402,12 +402,18 @@ administratora o szukanie technicznego pliku. Rozdziela wartości wynikające
 z zatwierdzonych zmian i zachowanych dowodów od bieżących obserwacji i pól bez
 niezależnego potwierdzenia. `NOT-APPROVED` to materiał pomocniczy: bieżąca
 obserwacja nie wystarcza do zatwierdzenia inventory ani do wystawienia receipt.
-W razie luki operator musi niezależnie potwierdzić stan oczekiwany albo
-dalsze wykonanie pozostaje zablokowane. Prowadzący przedstawia jedną prywatną
+W razie luki operator musi potwierdzić stan oczekiwany na podstawie zachowanych
+dowodów lub zatwierdzonej zmiany. Prowadzący przedstawia jedną prywatną
 ścieżkę, dokładne SHA-256 i różnice do decyzji.
 Przed preflightem wymaga jawnej zgody na dokładne bajty i właściwego receipt
 V2 z readiness dla tego kandydata. Zmiana wejścia unieważnia powiązane dowody
 i zgodę; nie kopiuj pokwitowania poprzedniego kandydata.
+
+W [wydaniu z jednym operatorem](one-command-release.md#wydanie-z-jednym-operatorem)
+ta sama osoba może przejrzeć pochodzenie spisu, zmiany narzędzi i wyniki
+automatycznych kontroli oraz zatwierdzić pakiet i odczyt pod blokadą.
+Ścieżka używa tej samej walidacji V2, dowodu zakresu i receipt co
+standardowy deskryptor.
 
 Przejmujący zaczyna od porównania aktywnych metadanych, identyfikatorów
 obrazów i hashy. Nie powtarza zielonych kontroli, jeśli ich dowód nadal
@@ -534,8 +540,8 @@ Inputs must identify the exact current environment, not a future release overlay
   and PostgreSQL service. The active release override must be last; a deployment
    with a later hardening overlay is unsupported and blocks rather than
   silently dropping that overlay.
-- An independently approved inventory, in a regular file mode0600 within an owned
-  private0700 directory, plus its independently approved SHA256. Do not create
+- An operator-approved expected inventory, in a regular file mode0600 within an
+  owned private0700 directory, plus its approved SHA256. Do not create
   an inventory by automatically adopting the observations that this check gathers.
   The tool has no issuer. Never copy an inventory or env values into this repo.
 
@@ -564,8 +570,10 @@ containers block; never delete evidence to pass the check.
 
 Isolated mode requires receipt v2: the v1 fields plus `isolated_readiness`
 with exact `candidate`, `inventory_sha256`, `report_sha256`, `kernel_release`,
-`kernel_version`, `machine` and `compose_sha256`. Obtain an independent review
-of the readiness evidence for those inputs and a new administrator acceptance.
+`kernel_version`, `machine` and `compose_sha256`. Review the readiness evidence
+for those inputs and record a new administrator acceptance. The standard
+descriptor requires independent review. The single-operator descriptor lets
+the operator perform that review against the pinned evidence.
 Do not reuse approvals for other candidates or package bytes. The approved
 Compose must match the build qualified by the checker. Pass the exact private
 report file outside the checkout and bundle; the launcher verifies its bytes

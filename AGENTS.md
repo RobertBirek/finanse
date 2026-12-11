@@ -51,6 +51,10 @@ Usługi na sieci `proxy` (external) dostępne przez npmplus. Postgres, Redis, St
    infrastruktury lub narzędzi wydania oraz niezgodność z zatwierdzonym
    spisem wymagają procedury `/deploy`. Merge ani push nie uruchamiają
    produkcji. Same zmiany dokumentacji nie wymagają wdrożenia aplikacji.
+   W projekcie jednoosobowym dla zakresu obsługiwanego przez kontroler
+   operator może użyć deskryptora z automatycznym sprawdzeniem ingressu.
+   Zatwierdza pełną rewizję i sumę deskryptora po sprawdzeniu dowodów
+   i oczekiwanego stanu. Wymogi kopii, odtworzenia i rollbacku obowiązują.
 
 Stałe środowisko `dev.finanse.birek.online` usunięto. Aktualna procedura
 wydania znajduje się w `docs/operations/one-command-release.md` na `main`.
