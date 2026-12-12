@@ -803,10 +803,25 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "rendered Compose configuration change"):
             release.compare_compose(before, after, {"images": images})
 
+    def test_worker_start_uses_current_container_start_window(self):
+        started = "2026-12-11T22:01:32.168412945Z"
+        row = {"Id": "pinned-id", "State": {"StartedAt": started}}
+        process = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"Starting worker for jobs")
+        with patch.object(release.subprocess, "run", return_value=process) as run:
+            release.require_worker_start(row)
+            self.assertEqual(run.call_args.args[0], [
+                "/usr/bin/docker", "logs", "--since", started, "--until",
+                "2026-12-11T22:04:32.168412+00:00", "pinned-id",
+            ])
+            process.stderr = b"ordinary activity"
+            with self.assertRaisesRegex(RuntimeError, "Worker startup not confirmed"):
+                release.require_worker_start(row)
+
     def test_backend_worker_gate_checks_images_health_and_worker_start(self):
         names = {"backend": "backend", "worker": "worker", "redis": "redis"}
         expected = {name: {"id": name + "-image"} for name in ("backend", "worker")}
-        rows = [{"Name": "/" + name, "Image": name + "-image", "State": {"Running": True},
+        rows = [{"Name": "/" + name, "Id": name, "Image": name + "-image",
+                 "State": {"Running": True, "StartedAt": "2026-12-11T22:01:32Z"},
                  "RestartCount": 0} for name in ("backend", "worker")]
         process = subprocess.CompletedProcess([], 0, stdout=b"Starting worker for", stderr=b"")
         with (patch.object(release, "inspect", return_value=rows),
