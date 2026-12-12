@@ -17,10 +17,12 @@ from app.finance.imports.models import (
     ImportEvidence,
     ImportGroup,
     ImportGroupRow,
+    ImportRecipientHint,
     ImportRevision,
     ImportRow,
     ImportSource,
 )
+from app.finance.imports.recipient_hints import recipient_key
 from app.finance.imports.schemas import (
     BatchDTO,
     CardStatementPlanObservation,
@@ -34,6 +36,7 @@ from app.finance.imports.schemas import (
 from app.finance.imports.velo_card_breakdown import velo_card_breakdown
 from app.finance.loan_schedule_models import LoanScheduleMembership, LoanScheduleRevision
 from app.finance.loan_schedule_sources import source_activations
+from app.finance.models import Category
 
 
 async def card_statement_plans(
@@ -381,7 +384,7 @@ async def list_rows(
     ):
         raise ImportError("revision_not_found", "Nie znaleziono odczytu tego źródła.", 404)
     statement = (
-        select(ImportRow)
+        select(ImportRow, ImportSource.layout)
         .join(
             ImportSource, (ImportSource.id == ImportRow.source_id) & (ImportSource.user_id == owner)
         )
@@ -402,12 +405,14 @@ async def list_rows(
     if source_id is not None:
         statement = statement.where(ImportRow.source_id == source_id)
     total = int(await db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
-    rows = (
-        await db.scalars(
+    records = (
+        await db.execute(
             statement.order_by(ImportRow.source_id, ImportRow.ordinal).offset(offset).limit(limit)
         )
     ).all()
-    items = []
+    rows = [row for row, _ in records]
+    items: list[RowDTO] = []
+    keys: dict[uuid.UUID, str] = {}
     decisions = (
         await db.execute(
             select(ImportGroupRow.row_id, ImportDecision.data)
@@ -449,12 +454,18 @@ async def list_rows(
             for row in rows
             if row.id not in posted_ids and row.revision_id in by_revision
         }
-    for row in rows:
+    for row, layout in records:
         value = (
             StatementRow.model_validate(row.fields)
             if row.kind == "statement"
             else ScheduleRow.model_validate(row.fields)
         )
+        if (
+            revision_id is None
+            and isinstance(value, StatementRow)
+            and (key := recipient_key(layout, value))
+        ):
+            keys[row.id] = key
         items.append(
             RowDTO.model_validate(
                 {
@@ -471,4 +482,26 @@ async def list_rows(
                 }
             )
         )
+    if keys:
+        matches = dict(
+            (
+                await db.execute(
+                    select(ImportRecipientHint.recipient_key, Category.id)
+                    .join(Category, Category.id == ImportRecipientHint.category_id)
+                    .where(
+                        ImportRecipientHint.user_id == owner,
+                        Category.user_id == owner,
+                        Category.is_active,
+                        Category.type == "expense",
+                        ImportRecipientHint.recipient_key.in_(set(keys.values())),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        for item in items:
+            if item.id in keys:
+                item.can_remember_recipient = True
+                item.recipient_category_id = matches.get(keys[item.id])
     return RowPage(items=items, total=total, offset=offset, limit=limit)
