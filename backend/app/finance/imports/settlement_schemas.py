@@ -6,6 +6,7 @@ from typing import Literal, Self
 
 from pydantic import Field, StrictBool, model_validator
 
+from app.finance.imports.card_plan_review import PlanTarget
 from app.finance.imports.schemas import ImportDTO
 
 
@@ -25,6 +26,7 @@ class SettlementRow(ImportDTO):
     reason: str
     kind: Literal["expense", "income"] | None = None
     category_id: uuid.UUID | None = None
+    plan: PlanTarget | None = None
     target: SettlementTarget | None = None
     acknowledgement: str | None = None
 

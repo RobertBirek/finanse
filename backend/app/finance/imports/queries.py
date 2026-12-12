@@ -101,6 +101,20 @@ def _unresolved_rows(owner: uuid.UUID) -> Select[tuple[int]]:
         .where(
             ImportRow.user_id == owner,
             ~select(ImportEvidence.id).where(ImportEvidence.row_id == ImportRow.id).exists(),
+            ~select(ImportGroupRow.id)
+            .join(ImportGroup, ImportGroup.id == ImportGroupRow.group_id)
+            .join(
+                ImportDecision,
+                (ImportDecision.group_id == ImportGroup.id)
+                & (ImportDecision.version == ImportGroup.version),
+            )
+            .where(
+                ImportGroupRow.row_id == ImportRow.id,
+                ImportGroup.user_id == owner,
+                ImportGroup.state == "committed",
+                ImportDecision.data["action"].as_string() == "card_plan",
+            )
+            .exists(),
             ~select(LoanScheduleMembership.id)
             .where(
                 LoanScheduleMembership.source_row_id == ImportRow.id,
@@ -248,7 +262,9 @@ async def get_batch(db: AsyncSession, owner: uuid.UUID, batch_id: uuid.UUID) -> 
                     "candidate_checks": candidate.checks if candidate else [],
                     "schedule_activations": activations.get(source.id, []),
                     "checks": revision.checks if revision else [],
-                    "velo_card_breakdown": velo_card_breakdown(revision.result) if revision else None,
+                    "velo_card_breakdown": velo_card_breakdown(revision.result)
+                    if revision
+                    else None,
                     "has_account_reference": bool(source.account_reference),
                     "auto_post": {
                         "id": auto_post.id,

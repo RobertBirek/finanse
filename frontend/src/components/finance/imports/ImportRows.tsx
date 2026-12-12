@@ -5,6 +5,7 @@ import { sourceMoney } from "./importPresentation";
 import { importAutoPostReason } from "./importAutoPostReason";
 
 const reconciliationLabels = {
+  plan: "Powiązano z planem karty",
   linked: "Powiązano z istniejącą transakcją",
   created: "Zaksięgowano jako nową transakcję",
   pending: "Decyzja czeka na zatwierdzenie",
@@ -27,6 +28,9 @@ export function ImportRows({
     const statuses = new Map<string, keyof typeof reconciliationLabels>();
     for (const group of groups) {
       const action = group.decision?.action;
+      if (action === "card_plan" && group.state === "committed") {
+        for (const id of group.row_ids) statuses.set(id, "plan");
+      }
       if (action !== "link" && action !== "create") continue;
       if (group.state === "committed" || group.state === "ready") {
         // Commit records and reconciles the row's ledger evidence before
@@ -62,7 +66,9 @@ export function ImportRows({
                   type="checkbox"
                   aria-label={`Wybierz wiersz ${value.description}`}
                   checked={selectedIds.has(row.id)}
-                  disabled={readOnly || value.state !== "posted"}
+                  disabled={
+                    readOnly || status === "plan" || value.state !== "posted"
+                  }
                   onChange={(event) => onSelect(row, event.target.checked)}
                 />
                 <strong className="break-words">{value.description}</strong>

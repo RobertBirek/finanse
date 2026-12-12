@@ -52,6 +52,8 @@ async def candidate_postings(
                 .order_by(ImportDecision.version.desc())
                 .limit(1)
             )
+            if saved is not None and saved.data.get("action") == "card_plan":
+                return []
             if saved is not None:
                 decision = ImportDecisionInput.model_validate(saved.data)
                 account_id = (

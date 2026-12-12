@@ -10,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.config import settings
+from app.finance.imports.card_plan_review import PlanTarget, statement_plan_targets
 from app.finance.imports.commit import commit_with_preparation
-from app.finance.imports.contracts import StatementRow
+from app.finance.imports.contracts import ParsedStatement, StatementRow
 from app.finance.imports.decisions import (
     load_batch,
     normalized_reference,
@@ -216,6 +217,31 @@ async def settlement_preview(
             .execution_options(populate_existing=True)
         )
     ).all()
+    saved_plans = {
+        row_id: PlanTarget(
+            id=uuid.UUID(str(g.decision["plan_id"])), name=str(g.decision["plan_name"])
+        )
+        for g in details.groups
+        if g.state == "committed"
+        and g.decision
+        and g.decision.get("action") == "card_plan"
+        and g.decision.get("account_id") == str(account_id)
+        for row_id in g.row_ids
+    }
+    plan_targets = {}
+    for source_id, (db_source, revision) in source_records.items():
+        source_dto = source_map[source_id]
+        if source_dto.layout == "velo_card_v1" and source_usable(
+            source_dto, db_source, revision, account
+        ):
+            plan_targets[source_id] = await statement_plan_targets(
+                db,
+                owner,
+                account.id,
+                source_id,
+                revision.id,
+                ParsedStatement.model_validate(revision.result),
+            )
     opening_gaps: dict[uuid.UUID, bool] = {}
     values = [(row, row.bank_fields) for row in rows if row.bank_fields is not None]
     proposals: list[SettlementRow] = []
@@ -233,6 +259,10 @@ async def settlement_preview(
         if row.id in settled:
             proposal.status, proposal.reason = "settled", "recorded_evidence"
             continue
+        if row.id in saved_plans:
+            proposal.status, proposal.reason = "settled", "card_plan_confirmed"
+            proposal.plan = saved_plans[row.id]
+            continue
         if row.id in grouped:
             proposal.reason = "saved_decision"
             continue
@@ -246,6 +276,9 @@ async def settlement_preview(
             continue
         if value.currency != "PLN":
             proposal.reason = "fx_review"
+            continue
+        if plan := plan_targets.get(row.source_id, {}).get(value.key):
+            proposal.plan, proposal.reason = plan, "card_plan_observation"
             continue
         kind = settlement_kind(source.bank or "", source.layout, value)
         if kind is None:
