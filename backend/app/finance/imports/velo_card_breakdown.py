@@ -50,7 +50,10 @@ def _plan_principal(value: object, period_end: date) -> tuple[int, int] | None:
         return None
     index = plan_lines[0]
     line = lines[index]
-    if lines[index + 1 : index + 2] == ["„komfort”"]:
+    following = lines[index + 1] if index + 1 < len(lines) else ""
+    if line == _PLAN_PREFIX and following.startswith("„komfort” "):
+        line = f"{line} {following.removeprefix('„komfort” ')} „komfort”"
+    elif following == "„komfort”":
         line += " „komfort”"
     plan = _KOMFORT_PLAN.fullmatch(line)
     if plan is None:
@@ -107,9 +110,7 @@ def velo_card_breakdown(result: dict[str, object] | None) -> VeloCardBreakdown |
     header = statement.card_header or {}
     due = _statement_date(header.get("due_date"))
     minimum = _minor_units(header.get("minimum_pln"))
-    plan_principal = _plan_principal(
-        header.get("installment_details_text"), statement.period_end
-    )
+    plan_principal = _plan_principal(header.get("installment_details_text"), statement.period_end)
     future_principal = plan_principal[1] if plan_principal else None
     installment_charges = []
     cash_interest = []

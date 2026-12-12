@@ -60,8 +60,17 @@ def synthetic_statement() -> ParsedStatement:
     return parse_velo_card(source(synthetic_statement_text()))
 
 
-def test_breakdown_uses_legacy_saved_text_and_statement_rows() -> None:
-    result = synthetic_statement().model_dump(mode="json")
+@pytest.mark.parametrize(
+    "plan_text",
+    [
+        PLAN,
+        "Uruchomienie Planu Spłat Ratalnych\n„Komfort” 2026.03.09 12 000,00 PLN 11 257,81 PLN 17 10,99 %\n",
+    ],
+)
+def test_breakdown_uses_legacy_saved_text_and_statement_rows(plan_text: str) -> None:
+    result = parse_velo_card(
+        source(synthetic_statement_text().replace(PLAN, plan_text))
+    ).model_dump(mode="json")
     original = deepcopy(result)
     assert result["card_header"]["future_installment_principal_pln"] is None
     breakdown = velo_card_breakdown(result)
@@ -182,9 +191,14 @@ async def test_card_plan_observation_is_owner_scoped_read_only_and_uses_current_
     candidate_result["card_header"]["installment_details_text"] = []
     db_session.add(
         ImportRevision(
-            user_id=owner.id, source_id=source_entry.id, batch_id=batch_id,
-            number=2, source_sha256=current.source_sha256, result=candidate_result,
-            checks=current.checks, warnings=["reparse_requires_comparison"],
+            user_id=owner.id,
+            source_id=source_entry.id,
+            batch_id=batch_id,
+            number=2,
+            source_sha256=current.source_sha256,
+            result=candidate_result,
+            checks=current.checks,
+            warnings=["reparse_requires_comparison"],
         )
     )
     await db_session.flush()

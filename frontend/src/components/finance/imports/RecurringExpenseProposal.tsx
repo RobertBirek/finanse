@@ -144,6 +144,9 @@ export function RecurringExpenseProposal({
                 </button>
               ) : (
                 <ScheduledItemForm
+                  seriesEvidenceId={
+                    initialResult ? importEvidenceId : undefined
+                  }
                   mode="create"
                   accounts={accounts}
                   categories={categories}

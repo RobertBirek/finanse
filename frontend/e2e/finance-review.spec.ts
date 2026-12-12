@@ -353,12 +353,16 @@ test("overview discovers recurring expenses on demand and opens an editable draf
       ],
     }),
   );
-  await page.route("**/api/finance/cashflow/items", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    const draft = route.request().postDataJSON();
-    submissions.push(draft);
-    return route.fulfill({ json: { ...draft, id: "schedule" } });
-  });
+  await page.route(
+    "**/api/finance/imports/recurring-expense-proposals/evidence/decision",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const { action, schedule: draft } = route.request().postDataJSON();
+      expect(action).toBe("create");
+      submissions.push(draft);
+      return route.fulfill({ json: { ...draft, id: "schedule" } });
+    },
+  );
   const offsets: number[] = [];
   await page.route(
     "**/api/finance/imports/recurring-expense-proposals?*",

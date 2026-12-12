@@ -859,3 +859,31 @@ export function importError(error: unknown): string {
       : "Nie udało się wykonać operacji importu.")
   );
 }
+
+export function useSeriesDecision() {
+  const actor = useImportActor();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      evidenceId,
+      ...decision
+    }: {
+      evidenceId: string;
+      action: "manual" | "link" | "create";
+      schedule_id?: string;
+      schedule?: import("./finance").ScheduledFinanceItemInput;
+    }) =>
+      guarded(
+        actor,
+        async () =>
+          (
+            await api.post(
+              `${root}/recurring-expense-proposals/${evidenceId}/decision`,
+              decision,
+            )
+          ).data,
+      ),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: ["finance", "cashflow"] }),
+  });
+}

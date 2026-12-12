@@ -22,6 +22,7 @@ type ScheduledItemFormProps = {
   mode: "create" | "edit";
   accounts: Account[];
   categories: Category[];
+  seriesEvidenceId?: string | null;
   initialItem?: ScheduledFinanceItem;
   initialDraft?: {
     name: string;
@@ -40,11 +41,12 @@ export function ScheduledItemForm({
   accounts,
   categories,
   initialItem,
+  seriesEvidenceId,
   initialDraft,
   onCancel,
   onSuccess,
 }: ScheduledItemFormProps) {
-  const createMutation = useCreateScheduledFinanceItem();
+  const createMutation = useCreateScheduledFinanceItem(seriesEvidenceId);
   const updateMutation = useUpdateScheduledFinanceItem();
 
   const [name, setName] = useState(
@@ -166,7 +168,7 @@ export function ScheduledItemForm({
             id="item-type"
             className="input"
             value={type}
-            disabled={mode === "edit"}
+            disabled={mode === "edit" || !!seriesEvidenceId}
             onChange={(event) =>
               handleTypeChange(event.target.value as "income" | "expense")
             }
@@ -184,6 +186,7 @@ export function ScheduledItemForm({
           </label>
           <select
             id="item-account"
+            disabled={!!seriesEvidenceId}
             className="input"
             value={accountId}
             onChange={(event) => setAccountId(event.target.value)}

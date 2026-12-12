@@ -1384,10 +1384,22 @@ export function useDeleteConditionalRecurringObligation() {
   });
 }
 
-export function useCreateScheduledFinanceItem() {
+export function useCreateScheduledFinanceItem(
+  seriesEvidenceId?: string | null,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (item: ScheduledFinanceItemInput) => {
+      if (seriesEvidenceId) {
+        const { data } = await api.post<{ schedule_id: string }>(
+          `/finance/imports/recurring-expense-proposals/${encodeURIComponent(seriesEvidenceId)}/decision`,
+          {
+            action: "create",
+            schedule: normalizeScheduledFinanceItemInput(item),
+          },
+        );
+        return data;
+      }
       const { data } = await api.post<ScheduledFinanceItem>(
         "/finance/cashflow/items",
         normalizeScheduledFinanceItemInput(item),
