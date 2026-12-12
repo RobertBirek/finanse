@@ -36,6 +36,7 @@ _CATEGORY_REFS = frozenset(
         ("categorization_proposal_items", "target_category_id"),
         ("document_extraction_revisions", "suggested_category_id"),
         ("bank_import_auto_post_settings", "expense_category_id"),
+        ("bank_import_recipient_hints", "category_id"),
         ("bank_import_auto_post_settings", "income_category_id"),
     }
 )
@@ -44,6 +45,7 @@ _OWNER_TABLES = frozenset(
         "accounts",
         "finance_settings",
         "bank_import_auto_post_settings",
+        "bank_import_recipient_hints",
         "bank_import_auto_post_jobs",
         "financial_transactions",
         "postings",
