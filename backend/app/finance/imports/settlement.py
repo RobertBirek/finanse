@@ -35,6 +35,7 @@ from app.finance.imports.settlement_policy import (
     Match,
     description_key,
     distinct_category,
+    manual_movement_reason,
     repeated_targets,
     settlement_kind,
     strict_match,
@@ -247,7 +248,10 @@ async def settlement_preview(
             proposal.reason = "fx_review"
             continue
         kind = settlement_kind(source.bank or "", source.layout, value)
-        if kind is None or value.booking_date is None or not value.description.strip():
+        if kind is None:
+            proposal.reason = manual_movement_reason(source.bank or "", source.layout, value)
+            continue
+        if value.booking_date is None or not value.description.strip():
             continue
         if any(other.id != row.id and _may_duplicate(value, field) for other, field in values):
             proposal.reason = "possible_duplicate"
@@ -275,6 +279,9 @@ async def settlement_preview(
                 for candidate, txn, posting in candidates
             ],
             used,
+            allow_operation_date=(
+                source.bank == "revolut" and value.raw.get("Rodzaj") == "Płatność kartą"
+            ),
         )
         if any(
             amount == abs(value.amount)
@@ -294,6 +301,8 @@ async def settlement_preview(
             proposal.reason = (
                 "same_bank_reference" if choice.bank_reference else "exact_statement_match"
             )
+            if choice.booking_date != value.booking_date:
+                proposal.reason = "operation_date_match"
             proposal.target = SettlementTarget(
                 id=choice.transaction_id, description=choice.description, date=choice.booking_date
             )
@@ -381,6 +390,9 @@ async def confirm_settlement(
                     kind=row.kind,
                     account_id=data.account_id,
                     existing_transaction_id=target,
+                    acknowledgements=["link_date_difference"]
+                    if row.reason == "operation_date_match"
+                    else [],
                     category_id=category if action == "create" else None,
                 )
             )
