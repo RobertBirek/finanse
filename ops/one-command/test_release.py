@@ -25,6 +25,29 @@ GATES = ["external_configuration_scope_review", "approval", "ci_build", "verify_
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_backup_deadline_covers_each_restore_and_cleanup(self):
+        with TemporaryDirectory() as tmp:
+            destination = Path(tmp)
+            for runtime, phases in ((None, 2), (Path("/candidate"), 3)):
+                with patch.object(release, "run", return_value=b'{"snapshot":"test"}') as run:
+                    result = release.backup_and_restore("/helper", "rev", "schema", destination, runtime)
+                args = ["/helper", "rev", "schema", tmp]
+                if runtime:
+                    args.append(str(runtime))
+                run.assert_called_once_with(*args, timeout=phases * (7200 + 300))
+                self.assertEqual(result["snapshot"], "test")
+
+    def test_interrupted_rehearsal_reports_last_phase(self):
+        with TemporaryDirectory() as tmp:
+            destination = Path(tmp)
+            marker = destination / "backup-restore.stage"
+            for phase in ("backup", "restore", "restore-candidate"):
+                marker.write_text(phase + "\n")
+                for failure in (RuntimeError("exit 124"), subprocess.TimeoutExpired("/helper", 123)):
+                    with (patch.object(release, "run", side_effect=failure),
+                          self.assertRaisesRegex(RuntimeError, f"stopped during {phase}:")):
+                        release.backup_and_restore("/helper", "rev", "schema", destination, Path("/candidate"))
+
     def test_incomplete_or_failed_ci_never_downloads(self):
         rev = "a" * 40
         with TemporaryDirectory() as tmp:

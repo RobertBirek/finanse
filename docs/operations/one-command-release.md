@@ -259,7 +259,10 @@ wdrożenia `finanse-release --check-backup`. Polecenie sprawdza ścieżkę skryp
 z wyrenderowanego celu `backup` produkcyjnego Makefile oraz dostępność jego
 checkoutu Git. Zwykłe wydanie wykonuje tę kontrolę pod własną blokadą.
 Przejście kontroli ścieżki nadal wymaga osobnego dowodu świeżej kopii i próby
-odtworzenia podczas wydania.
+odtworzenia podczas wydania. Kopia z kontrolą retencji i każde odtworzenie
+mają po dwie godziny, zgodnie z limitami zadań systemd. W razie przerwania
+plik `backup-restore.stage` w katalogu próby wskazuje wykonywaną operację.
+Przełączenie wymaga pełnej weryfikacji tego samego świeżego snapshotu.
 
 ## Odbiór
 

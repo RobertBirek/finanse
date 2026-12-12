@@ -17,8 +17,11 @@ exec 9<>/run/lock/finanse-backup-restore.lock
 flock -x -w 20 9
 export FINANSE_UPLOAD_LOG="$evidence/backup-upload.private.jsonl"
 export FINANSE_RETENTION_LOG="$evidence/retention-dry-run.private.json"
+# Match the scheduled backup and restore services, with a fresh deadline for each.
+phase_timeout=(/usr/bin/timeout --kill-after=30s 2h)
+printf '%s\n' backup > "$evidence/backup-restore.stage"
 FINANSE_OPERATION_LOCK_HELD=1 PATH="$here/backup-bin:/usr/bin:/bin" \
-  make -C /docker/finanse backup > "$evidence/backup.private.log" 2>&1
+  "${phase_timeout[@]}" make -C /docker/finanse backup > "$evidence/backup.private.log" 2>&1
 set -a
 . /docker/finanse/secrets/restic-contabo.env
 . /docker/finanse/secrets/backup.env
@@ -40,6 +43,7 @@ PY
 restore_snapshot() (
 runtime=$1
 phase=$2
+printf '%s\n' "$phase" > "$evidence/backup-restore.stage"
 test "$(cd "$runtime/backend" && .venv/bin/python -B -m alembic heads | cut -d ' ' -f 1)" = "$schema"
 # Private disposable PostgreSQL. No production volume or credentials are used.
 scratch=$(mktemp -d "$evidence/restore.XXXXXXXX")
@@ -49,7 +53,13 @@ cleanup() {
   rc=0
   if [[ -n "$cid" ]]; then
     docker stop -t 10 "$cid" >/dev/null || rc=1
-    if docker inspect "$cid" >/dev/null 2>&1; then rc=1; fi
+    # Auto-removal may finish just after docker stop returns.
+    for _ in {1..20}; do
+      remaining=$(docker ps -aq --no-trunc --filter "id=$cid") || { rc=1; break; }
+      [[ -z "$remaining" ]] && break
+      sleep 0.25
+    done
+    [[ -z "$remaining" ]] || rc=1
   fi
   rm -rf -- "$scratch" || rc=1
   return "$rc"
@@ -73,7 +83,7 @@ for i in {1..30}; do
   psql "$RESTORE_DATABASE_URL_SYNC" -XAtc 'SELECT 1' >/dev/null 2>&1 && break
   sleep 1
 done
-/bin/bash "$runtime/ops/restore-verify.sh" "$snapshot" > "$evidence/$phase.private.log" 2>&1
+"${phase_timeout[@]}" /bin/bash "$runtime/ops/restore-verify.sh" "$snapshot" > "$evidence/$phase.private.log" 2>&1
 test "$(psql "$RESTORE_DATABASE_URL_SYNC" -XAtc 'SELECT version_num FROM alembic_version')" = "$schema"
 test -d "$RESTORE_DIR/uploads"
 # Cleanup is required for success.
@@ -83,6 +93,7 @@ trap - EXIT
 runtime=$(/usr/bin/python3 -I -S -B /usr/local/lib/finanse/restore_runtime_pointer.py)
 restore_snapshot "$runtime" restore
 if [[ -n "$candidate_runtime" ]]; then
+  printf '%s\n' restore-candidate > "$evidence/backup-restore.stage"
   "$candidate_runtime/backend/.venv/bin/python" -I -B -m pip --disable-pip-version-check check \
     > "$evidence/runtime-dependencies.private.log" 2>&1
   restore_snapshot "$candidate_runtime" restore-candidate
