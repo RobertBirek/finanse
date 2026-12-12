@@ -346,6 +346,7 @@ export interface PreviewRequest {
   acknowledgements: string[];
 }
 export interface RowFilters {
+  unresolved_only?: boolean;
   source_id?: string;
   revision_id?: string;
   offset?: number;

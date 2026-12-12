@@ -92,6 +92,17 @@ async def test_one_existing_statement_books_only_unambiguous_rows_once(
         db, owner.id, case.batch_id, source_id=case.source_id, offset=0, limit=10
     )
     assert [row.auto_post_reason for row in rows.items] == [None, "movement_unclear"]
+    open_rows = await list_rows(
+        db,
+        owner.id,
+        case.batch_id,
+        source_id=case.source_id,
+        offset=0,
+        limit=1,
+        unresolved_only=True,
+    )
+    assert open_rows.total == batch.unresolved_count
+    assert [row.id for row in open_rows.items] == [rows.items[1].id]
     evidence = (await db.scalars(select(ImportEvidence))).one()
     assert evidence.row_id == case.rows[0].id
     postings = (

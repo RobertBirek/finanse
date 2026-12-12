@@ -41,6 +41,27 @@ function renderReview() {
 }
 
 describe("bank review and frozen confirmation", () => {
+  it("requests open rows and restores the full list", async () => {
+    server = installImportServer({
+      onRequest: ({ url, config }) => {
+        if (url.endsWith("/rows") && config.params.unresolved_only)
+          return { items: [], total: 0, offset: 0, limit: 100 };
+      },
+    });
+    renderReview();
+    const filter = await screen.findByLabelText(
+      "Pokaż tylko nierozliczone pozycje",
+    );
+    fireEvent.click(filter);
+    expect(
+      await screen.findByText("Brak nierozliczonych pozycji w tym widoku."),
+    ).toBeVisible();
+    fireEvent.click(filter);
+    expect(
+      await screen.findByRole("region", { name: "Wiersze źródłowe" }),
+    ).toBeVisible();
+  });
+
   it("retries an uncertain settlement with exactly the same key and rows", async () => {
     let first = true;
     server = installImportServer({
