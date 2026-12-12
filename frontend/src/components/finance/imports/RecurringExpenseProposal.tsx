@@ -10,6 +10,7 @@ import {
 import { ScheduledItemForm } from "../ScheduledItemForm";
 import {
   useRecurringExpenseProposal,
+  type RecurringExpenseProposalResponse,
   type RecurringExpenseProposal as RecurringProposal,
 } from "../../../api/bankImports";
 import { sourceMoney } from "./importPresentation";
@@ -19,6 +20,7 @@ export function RecurringExpenseProposal({
   rowId,
   accountId,
   importEvidenceId,
+  initialResult,
   accounts,
   categories,
 }: {
@@ -26,6 +28,7 @@ export function RecurringExpenseProposal({
   rowId: string;
   accountId: string;
   importEvidenceId?: string | null;
+  initialResult?: RecurringExpenseProposalResponse;
   accounts: Account[];
   categories: Category[];
 }) {
@@ -39,7 +42,7 @@ export function RecurringExpenseProposal({
     setShowDraft(false);
   }, [requestKey]);
 
-  const result = requestedFor === requestKey ? proposal.data : undefined;
+  const result = requestedFor === requestKey ? proposal.data : initialResult;
   return (
     <section
       className="space-y-3 rounded-lg border border-gray-200 p-3 text-sm dark:border-gray-700"
@@ -50,7 +53,7 @@ export function RecurringExpenseProposal({
         Odczyt nie zapisuje harmonogramu ani transakcji. Sugestia wymaga
         osobnego sprawdzenia i zapisu formularza.
       </p>
-      {!requestedFor ? (
+      {!requestedFor && !initialResult ? (
         <button
           className="btn-secondary"
           type="button"
@@ -107,7 +110,13 @@ export function RecurringExpenseProposal({
                 ręcznie w formularzu.
               </p>
               <EvidenceList evidence={result.evidence} />
-              {result.proposal.currency !== "PLN" ? (
+              {result.proposal.currency !== "PLN" &&
+              result.proposal.amount_minor == null ? (
+                <p>
+                  Utworzenie zobowiązania walutowego z wyciągu wymaga stałej
+                  kwoty.
+                </p>
+              ) : result.proposal.currency !== "PLN" ? (
                 <ForeignCurrencyObligationForm
                   key={`${requestKey}:${importEvidenceId ?? ""}:${result.existing_conditional_obligation_snapshot ?? ""}`}
                   proposal={result.proposal}
@@ -120,9 +129,10 @@ export function RecurringExpenseProposal({
                     result.existing_conditional_obligation_snapshot ?? null
                   }
                   accounts={accounts}
-                  onRefresh={() =>
-                    proposal.mutate({ batchId, rowId, accountId })
-                  }
+                  onRefresh={() => {
+                    setRequestedFor(requestKey);
+                    proposal.mutate({ batchId, rowId, accountId });
+                  }}
                 />
               ) : !showDraft ? (
                 <button

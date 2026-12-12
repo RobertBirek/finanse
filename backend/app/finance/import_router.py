@@ -33,6 +33,10 @@ from app.finance.imports.matching import get_candidates
 from app.finance.imports.models import ImportBatch, ImportRow, ImportSource
 from app.finance.imports.preview import prepare_preview
 from app.finance.imports.queries import get_batch, list_import_history, list_rows
+from app.finance.imports.recurring_discovery import (
+    DiscoveredExpensePage,
+    discover_recurring_expenses,
+)
 from app.finance.imports.recurring_proposals import (
     RecurringProposalResponse,
     propose_recurring_expense,
@@ -175,6 +179,16 @@ async def set_statement_auto_post_settings(
     data: AutoPostSettings, current_user: Owner, db: Database
 ) -> Any:
     return await _handle(set_auto_post_settings(db, current_user.id, data))
+
+
+@router.get("/recurring-expense-proposals")
+async def recurring_expense_proposals(
+    current_user: Owner,
+    db: Database,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=25)] = 10,
+) -> DiscoveredExpensePage:
+    return await discover_recurring_expenses(db, current_user.id, offset, limit)
 
 
 @router.get("/{batch_id}", response_model=BatchDTO)
