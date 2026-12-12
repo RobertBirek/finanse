@@ -232,7 +232,7 @@ def test_plan_review_only_selects_activation_and_principal() -> None:
 
 @pytest.mark.integration
 async def test_card_plan_review_is_idempotent_and_preserves_ledger(
-    db_session, owner, other_owner
+    db_session, owner, other_owner, tmp_path, monkeypatch
 ) -> None:
     import uuid
 
@@ -261,7 +261,15 @@ async def test_card_plan_review_is_idempotent_and_preserves_ledger(
     )
     await save_config(db, owner.id, a.id, CardConfig(**config()))
     s = synthetic_statement()
-    b = await ready_statement(db, owner.id, s)
+    from app.documents import service as documents
+    from tests.test_finance.test_bank_imports.review_fixtures import review_case
+
+    monkeypatch.setattr(documents, "UPLOAD_DIR", tmp_path)
+    from app.finance.imports.settlement import confirm_settlement
+    from app.finance.imports.settlement_schemas import SettlementConfirm, SettlementSelection
+
+    case = await review_case(db, owner.id, tmp_path, s)
+    b = case.batch_id
     t = await service.create_transaction(
         db,
         owner.id,
@@ -338,6 +346,24 @@ async def test_card_plan_review_is_idempotent_and_preserves_ledger(
         CommitRequest(preview_id=pv.id, request_hash=pv.request_hash),
         "test-card-payout",
     )
+    view = await settlement_preview(db, owner.id, b, a.id)
+    charges = [row for row in view.rows if row.status == "create"]
+    assert {row.amount for row in charges} == {-2754, -2466}
+    await confirm_settlement(
+        db,
+        owner.id,
+        b,
+        SettlementConfirm(
+            account_id=a.id,
+            fingerprint=view.fingerprint,
+            confirmed=True,
+            selection=[
+                SettlementSelection(row_id=r.id, category_id=case.category.id) for r in charges
+            ],
+            acknowledgements=list({r.acknowledgement for r in charges if r.acknowledgement}),
+        ),
+        "test-card-costs",
+    )
     before = await ledger_snapshot(db)
     for amount in (1200000, -74219):
         view = await settlement_preview(db, owner.id, b, a.id)
@@ -350,7 +376,7 @@ async def test_card_plan_review_is_idempotent_and_preserves_ledger(
             await confirm_plan_observation(db, other_owner.id, b, data)
         result = await confirm_plan_observation(db, owner.id, b, data)
         assert (await confirm_plan_observation(db, owner.id, b, data)).version == result.version
-    assert result.unresolved_count == len(s.rows) - 3
+    assert result.unresolved_count == 0 and result.commit_state == "committed"
     view = await settlement_preview(db, owner.id, b, a.id)
     assert sum(r.reason == "card_plan_confirmed" and r.status == "settled" for r in view.rows) == 2
     assert await ledger_snapshot(db) == before
