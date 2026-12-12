@@ -39,6 +39,25 @@ def run(*args, timeout=60, env=ENV):
     return result.stdout
 
 
+def backup_and_restore(helper, revision, schema, destination, restore_runtime):
+    args = [helper, revision, schema, str(destination)]
+    phase_count = 2  # Backup and restore with the active runtime.
+    if restore_runtime is not None:
+        args.append(str(restore_runtime))
+        phase_count += 1
+    # The helper enforces the host's two-hour limit separately on each operation.
+    # Allow five extra minutes per phase for setup, termination and cleanup.
+    try:
+        return json.loads(run(*args, timeout=phase_count * (2 * 3600 + 300)))
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        marker = destination / "backup-restore.stage"
+        if marker.is_file():
+            phase = marker.read_text().strip()
+            if phase in {"backup", "restore", "restore-candidate"}:
+                raise RuntimeError(f"Backup rehearsal stopped during {phase}: {error}") from error
+        raise
+
+
 def docker(*args, **kwargs):
     return run("/usr/bin/docker", *args, **kwargs)
 
@@ -1183,11 +1202,8 @@ def release(cfg, revision, directory, preflight=None):
         if preflight:
             descriptor = read_preflight_descriptor(*preflight)
             verify_reviewed_images(descriptor, candidate, after, destination)
-        backup_args = [cfg["backup_restore"], revision, baseline["schema"], str(destination)]
-        if restore_runtime is not None:
-            backup_args.append(str(restore_runtime))
         stage("backup_restore")
-        backup = json.loads(run(*backup_args, timeout=960 if restore_runtime is not None else 720))
+        backup = backup_and_restore(cfg["backup_restore"], revision, baseline["schema"], destination, restore_runtime)
         if restore_runtime is not None:
             require(backup.get("candidate_runtime") == str(restore_runtime)
                     and backup.get("candidate_restored_snapshot") == backup.get("snapshot"),
