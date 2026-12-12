@@ -111,3 +111,28 @@ def test_matching_ignores_only_known_bank_and_actual_description_wrappers() -> N
         False,
     )
     assert strict_match(row, [imported], set()) == imported
+
+
+def test_velo_account_recognizes_purchase_amount_and_leaves_wallet_funding_open() -> None:
+    from app.finance.imports.settlement_policy import description_key, manual_movement_reason
+
+    header = "Operacja kartą 123456 xxxx xxxx 0123 na kwotę\n5,99 PLN w "
+    shop = statement_row(description=header + "SKLEP,\nMIASTO, POL", amount=-599)
+    assert settlement_kind("velo", "velo-account-pdf-v1", shop) == "expense"
+    assert description_key(shop.description) == "sklep, miasto, pol"
+    assert (
+        settlement_kind("velo", "velo-account-pdf-v1", shop.model_copy(update={"amount": -699}))
+        is None
+    )
+    wallet = shop.model_copy(update={"description": header + "Revolut**0123 *, Dublin, IRL"})
+    assert settlement_kind("velo", "velo-account-pdf-v1", wallet) is None
+    assert manual_movement_reason("velo", "velo-account-pdf-v1", wallet) == "top_up_review"
+
+
+def test_operation_date_link_requires_unique_exact_description_amount_and_opt_in() -> None:
+    row = statement_row(operation_date="2026-01-02")
+    exact = Match(uuid.uuid4(), "expense", row.description, row.operation_date, row.amount, False)
+    assert strict_match(row, [exact], set()) is None
+    assert strict_match(row, [exact], set(), allow_operation_date=True) == exact
+    assert strict_match(row, [exact, exact], set(), allow_operation_date=True) is None
+    assert strict_match(row, [exact], {exact.transaction_id}, allow_operation_date=True) is None

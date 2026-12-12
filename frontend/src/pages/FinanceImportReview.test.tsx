@@ -143,6 +143,20 @@ describe("bank review and frozen confirmation", () => {
               kind: "expense",
             },
             {
+              id: "operation-date",
+              description: "Zakup z późniejszym księgowaniem",
+              date: "2026-01-05",
+              amount: -799,
+              currency: "PLN",
+              status: "link",
+              reason: "operation_date_match",
+              target: {
+                id: "target-date",
+                description: "Zakup z późniejszym księgowaniem",
+                date: "2026-01-04",
+              },
+            },
+            {
               id: "repayment",
               description: "Spłata karty",
               date: "2026-01-05",
@@ -169,6 +183,11 @@ describe("bank review and frozen confirmation", () => {
     );
     expect(await pane.findByText("Proponowane powiązania")).toBeVisible();
     expect(pane.getByText("Do sprawdzenia")).toBeVisible();
+    expect(
+      pane.getByRole("checkbox", {
+        name: "Wybierz Zakup z późniejszym księgowaniem",
+      }),
+    ).not.toBeChecked();
     expect(
       pane.queryByRole("checkbox", { name: "Wybierz Spłata karty" }),
     ).toBeNull();

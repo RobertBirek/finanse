@@ -9,6 +9,8 @@ from datetime import date
 
 from app.finance.imports.auto_policy import ExternalKind, classify, normalized_label
 from app.finance.imports.contracts import StatementRow
+from app.finance.imports.errors import ImportError
+from app.finance.imports.parsers.money import parse_minor_units
 
 
 @dataclass(frozen=True)
@@ -27,9 +29,33 @@ _ACTUAL_PREFIX = re.compile(
 _VELO_AMOUNT = re.compile(r"^na kwotę [+-]?\d[\d ]*,\d{2} PLN - (.+)", re.IGNORECASE)
 
 
+# Velo's account PDF wraps both the masked card number and merchant across lines.
+_VELO_ACCOUNT_PURCHASE = re.compile(
+    r"operacja kartą [0-9]{4,6} x{4} x{4} [0-9]{4} na kwotę "
+    r"(?P<amount>[0-9][0-9 ]*,[0-9]{2}) pln w (?P<merchant>.+)"
+)
+
+
+def _velo_purchase(description: str) -> re.Match[str] | None:
+    return _VELO_ACCOUNT_PURCHASE.fullmatch(normalized_label(description))
+
+
+def manual_movement_reason(bank: str, layout: str | None, row: StatementRow) -> str:
+    if bank == "revolut" and row.raw.get("Rodzaj") == "Zasilenie":
+        return "top_up_review"
+    if bank == "velo" and layout == "velo-account-pdf-v1":
+        purchase = _velo_purchase(row.description)
+        if purchase and purchase["merchant"].startswith("revolut**"):
+            return "top_up_review"
+    return "movement_unclear"
+
+
 def description_key(description: str) -> str:
     """Drop known wrappers only; keep the merchant text exact."""
     plain = _ACTUAL_PREFIX.sub("", description.strip())
+    purchase = _velo_purchase(plain)
+    if purchase:
+        return purchase["merchant"]
     lines = plain.splitlines()
     if len(lines) > 1 and normalized_label(lines[0]) in {"zakup", "płatność kartą", "card payment"}:
         match = _VELO_AMOUNT.fullmatch(lines[1].strip())
@@ -41,6 +67,16 @@ def description_key(description: str) -> str:
 def settlement_kind(bank: str, layout: str | None, row: StatementRow) -> ExternalKind | None:
     if row.state != "posted" or not row.amount or row.fee or row.currency != "PLN":
         return None
+    if bank == "velo" and layout == "velo-account-pdf-v1":
+        purchase = _velo_purchase(row.description)
+        if purchase:
+            if row.amount >= 0 or purchase["merchant"].startswith("revolut**"):
+                return None
+            try:
+                amount = parse_minor_units(purchase["amount"], decimal_separator=",")
+            except ImportError:
+                return None
+            return "expense" if amount == -row.amount else None
     if layout != "velo_card_v1":
         return classify(bank, row)[0]
     lines = row.raw.get("description_lines")
@@ -62,7 +98,13 @@ def settlement_kind(bank: str, layout: str | None, row: StatementRow) -> Externa
     return None
 
 
-def strict_match(row: StatementRow, candidates: list[Match], used: set[uuid.UUID]) -> Match | None:
+def strict_match(
+    row: StatementRow,
+    candidates: list[Match],
+    used: set[uuid.UUID],
+    *,
+    allow_operation_date: bool = False,
+) -> Match | None:
     if len(candidates) != 1:
         return None
     match = candidates[0]
@@ -72,7 +114,17 @@ def strict_match(row: StatementRow, candidates: list[Match], used: set[uuid.UUID
         and match.kind in {"expense", "income"}
         and match.signed_amount == row.amount
         and row.booking_date is not None
-        and match.booking_date == row.booking_date
+        and (
+            match.booking_date == row.booking_date
+            or (
+                allow_operation_date
+                and row.operation_date is not None
+                and match.booking_date == row.operation_date
+                and 0 < (row.booking_date - row.operation_date).days <= 3
+                and description
+                and description == description_key(match.description)
+            )
+        )
         and (
             match.bank_reference
             or (description and description == description_key(match.description))

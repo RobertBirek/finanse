@@ -25,6 +25,10 @@ const reasons: Record<string, string> = {
   source_or_account_review: "Sprawdź rachunek oraz bieżący odczyt źródła.",
   movement_unclear:
     "Ta operacja wymaga osobnej decyzji, np. spłata, gotówka lub kapitał raty.",
+  top_up_review:
+    "Zasilenie portfela. Sprawdź rachunek po drugiej stronie i powiąż transfer w przeglądzie ręcznym.",
+  operation_date_match:
+    "Zgodne kwota, opis i data operacji. Data księgowania jest późniejsza. Zaznacz wiersz, aby powiązać zapis.",
   possible_duplicate:
     "Możliwy duplikat lub więcej niż jedno pasujące powiązanie.",
   fx_review: "Operacja nie jest w PLN.",
@@ -104,7 +108,8 @@ export function StatementSettlementReview({
         Object.fromEntries(
           result.rows.map((row) => [
             row.id,
-            !row.acknowledgement &&
+            row.reason !== "operation_date_match" &&
+              !row.acknowledgement &&
               (row.status === "link" ||
                 (row.status === "create" && !!row.category_id)),
           ]),
