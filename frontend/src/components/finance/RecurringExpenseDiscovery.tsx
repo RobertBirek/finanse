@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useDiscoveredExpenses } from "../../api/bankImports";
-import type { Account, Category } from "../../api/finance";
+import {
+  useDiscoveredExpenses,
+  useSeriesDecision,
+} from "../../api/bankImports";
+import {
+  useScheduledFinanceItems,
+  type Account,
+  type Category,
+} from "../../api/finance";
 import { RecurringExpenseProposal } from "./imports/RecurringExpenseProposal";
 import { sourceMoney } from "./imports/importPresentation";
 
@@ -32,6 +39,8 @@ export function RecurringExpenseDiscovery(props: Props) {
 
 function DiscoveredExpenses({ accounts, categories }: Props) {
   const query = useDiscoveredExpenses();
+  const schedules = useScheduledFinanceItems();
+  const decision = useSeriesDecision();
   const [selected, setSelected] = useState<string | null>(null);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   return (
@@ -100,6 +109,50 @@ function DiscoveredExpenses({ accounts, categories }: Props) {
                   {expanded ? "Zwiń" : "Przejrzyj"} · {proposal.merchant}
                 </button>
               </div>
+              {expanded && proposal.currency === "PLN" && (
+                <fieldset disabled={decision.isPending} className="space-y-2">
+                  <legend>Do porównania</legend>
+                  {(schedules.data ?? [])
+                    .filter(
+                      (s) =>
+                        s.account_id === item.account_id &&
+                        s.currency === proposal.currency &&
+                        s.is_active &&
+                        s.type === "expense",
+                    )
+                    .map((s) => (
+                      <button
+                        className="btn-secondary"
+                        key={s.id}
+                        onClick={() =>
+                          decision.mutate({
+                            evidenceId: item.import_evidence_id,
+                            action: "link",
+                            schedule_id: s.id,
+                          })
+                        }
+                      >
+                        Powiąż z {s.name} · dzień {s.due_day}
+                      </button>
+                    ))}
+                  <button
+                    className="btn-secondary"
+                    onClick={() =>
+                      decision.mutate({
+                        evidenceId: item.import_evidence_id,
+                        action: "manual",
+                      })
+                    }
+                  >
+                    Oznacz jako ręczną
+                  </button>
+                  {decision.isError && (
+                    <p role="alert">
+                      Nie zapisano decyzji. Odśwież propozycje.
+                    </p>
+                  )}
+                </fieldset>
+              )}
               {expanded && (
                 <RecurringExpenseProposal
                   batchId={item.batch_id}

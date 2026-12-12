@@ -221,6 +221,8 @@ async def propose_recurring_expense(
     batch_id: uuid.UUID,
     row_id: uuid.UUID,
     account_id: uuid.UUID,
+    *,
+    compare: bool = False,
 ) -> RecurringProposalResponse:
     """Return a bounded, fail-closed read of a possible *new* schedule."""
     current, current_reason = await _current_observation(db, owner, batch_id, row_id, account_id)
@@ -354,6 +356,10 @@ async def propose_recurring_expense(
         )
 
     analysis = analyze_new_recurring_schedule(current, historical)
+    if compare and current.currency == "PLN" and analysis.proposal and active_schedule_names:
+        return proposal_response(analysis).model_copy(
+            update={"reason": "compare_existing_schedules"}
+        )
     if active_schedule_names:
         reason = (
             "existing_schedule_same_merchant"

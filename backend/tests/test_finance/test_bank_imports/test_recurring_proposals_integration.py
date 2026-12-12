@@ -29,7 +29,11 @@ from app.finance.imports.models import (
     ImportRow,
     ImportSource,
 )
-from app.finance.imports.recurring_discovery import discover_recurring_expenses
+from app.finance.imports.recurring_discovery import (
+    SeriesDecision,
+    decide_series,
+    discover_recurring_expenses,
+)
 from app.finance.imports.recurring_proposals import propose_recurring_expense
 from app.finance.models import (
     ConditionalRecurringObligation,
@@ -328,6 +332,32 @@ async def test_discovery_lists_only_latest_verified_committed_expense_without_wr
     evidence.attributed_source_amount += 1
     await db_session.flush()
     assert not (await discover_recurring_expenses(db_session, owner.id, 0, 1)).items
+
+
+async def test_discovery_remembers_manual_series(
+    db_session: AsyncSession, owner, other_owner
+) -> None:
+    await _recurring_case(
+        db_session,
+        owner.id,
+        history_observations=(
+            (date(2026, 1, 5), "jan"),
+            (date(2026, 2, 5), "feb"),
+            (date(2026, 3, 5), "mar"),
+        ),
+        current_booking_date=date(2026, 4, 5),
+    )
+    (item,) = (await discover_recurring_expenses(db_session, owner.id, 0, 10)).items
+    from app.finance.imports.errors import ImportError
+
+    with pytest.raises(ImportError):
+        await decide_series(
+            db_session, other_owner.id, item.import_evidence_id, SeriesDecision(action="manual")
+        )
+    decision = SeriesDecision(action="manual")
+    first = await decide_series(db_session, owner.id, item.import_evidence_id, decision)
+    assert first == await decide_series(db_session, owner.id, item.import_evidence_id, decision)
+    assert not (await discover_recurring_expenses(db_session, owner.id, 0, 10)).items
 
 
 async def test_discovery_advances_past_rejected_series(db_session: AsyncSession, owner) -> None:
