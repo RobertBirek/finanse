@@ -140,6 +140,28 @@ def test_scheduled_services_protect_secrets_and_serialise_operations():
     ) in failure_content
 
 
+def test_release_helper_applies_service_deadlines_to_each_remote_operation() -> None:
+    helper = read_script(REPOSITORY_ROOT / "ops/one-command/backup-restore")
+    # Join shell line continuations so formatting does not split a command.
+    commands = helper.replace("\\\n", " ").splitlines()
+    timer = re.search(r"(?m)^phase_timeout=\(/usr/bin/timeout --kill-after=\d+s (\d+h)\)$", helper)
+    assert timer is not None
+    for service in (BACKUP_SERVICE, RESTORE_SERVICE):
+        assert f"TimeoutStartSec={timer[1]}" in read_script(service).splitlines()
+
+    for operation in (
+        "make -C /docker/finanse backup",
+        '/bin/bash "$runtime/ops/restore-verify.sh"',
+    ):
+        invocations = [line for line in commands if operation in line]
+        assert len(invocations) == 1
+        assert '"${phase_timeout[@]}" ' + operation in invocations[0]
+
+    calls = {line.strip() for line in commands}
+    assert 'restore_snapshot "$runtime" restore' in calls
+    assert 'restore_snapshot "$candidate_runtime" restore-candidate' in calls
+
+
 def test_restore_drill_wrapper_is_private_and_runs_only_the_guarded_target() -> None:
     content = read_script(RESTORE_DRILL_WRAPPER)
     empty_restore_directory_guard = (
