@@ -18,11 +18,13 @@ from app.finance.imports.models import (
     ImportEvidence,
     ImportGroup,
     ImportGroupRow,
+    ImportRecipientHint,
     ImportRevision,
     ImportRow,
     ImportSource,
 )
 from app.finance.imports.queries import get_batch
+from app.finance.imports.recipient_hints import recipient_key
 from app.finance.imports.schemas import BatchDTO, DecisionUpdate, ImportDecisionInput
 from app.finance.models import Account, Category, FinancialTransaction, Posting
 
@@ -361,8 +363,26 @@ async def save_decisions(
     if batch.version != data.expected_version:
         raise ImportError("import_version_conflict", "Import zmienił się; odśwież podgląd.")
     # Validate the entire update before touching any group/membership.
+    hints: dict[str, uuid.UUID] = {}
     for decision in data.decisions:
-        await validate_decision(db, owner, batch, decision)
+        reviewed = await validate_decision(db, owner, batch, decision)
+        if decision.remember_recipient:
+            key = recipient_key(reviewed[0].source.layout, reviewed[0].value)
+            if (
+                not key
+                or len(reviewed) != 1
+                or decision.action != "create"
+                or decision.kind != "expense"
+                or decision.category_id is None
+            ):
+                raise ImportError(
+                    "invalid_recipient_hint", "Nie można zapisać podpowiedzi dla tej operacji.", 422
+                )
+            if key in hints and hints[key] != decision.category_id:
+                raise ImportError(
+                    "conflicting_recipient_hint", "Wybrano różne kategorie dla tego odbiorcy.", 422
+                )
+            hints[key] = decision.category_id
         group = await db.get(ImportGroup, decision.group_id)
         if group is not None and (group.user_id != owner or group.batch_id != batch_id):
             raise ImportError("group_not_found", "Nie znaleziono grupy.", 404)
@@ -378,6 +398,16 @@ async def save_decisions(
             raise ImportError(
                 "row_group_conflict", "Wiersz należy do innej grupy; zmień obie decyzje jawnie."
             )
+    for key, category_id in hints.items():
+        hint = await db.scalar(
+            select(ImportRecipientHint).where(
+                ImportRecipientHint.user_id == owner, ImportRecipientHint.recipient_key == key
+            )
+        )
+        if hint is None:
+            db.add(ImportRecipientHint(user_id=owner, recipient_key=key, category_id=category_id))
+        else:
+            hint.category_id = category_id
     group_ids = [item.group_id for item in data.decisions]
     await db.execute(
         delete(ImportGroupRow).where(

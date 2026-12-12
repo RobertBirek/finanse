@@ -55,6 +55,20 @@ export function ImportGroupEditor({
   );
   const [other, setOther] = useState(saved?.other_account_id ?? "");
   const [category, setCategory] = useState(saved?.category_id ?? "");
+  const [rememberChoice, setRememberChoice] = useState("");
+  const recipientEligible =
+    rows.length === 1 &&
+    rows[0].can_remember_recipient &&
+    action === "create" &&
+    kind === "expense";
+  const suggested = recipientEligible
+    ? categories.find(
+        (item) =>
+          item.id === rows[0].recipient_category_id &&
+          item.is_active &&
+          item.type === "expense",
+      )
+    : undefined;
   const [feeCategory, setFeeCategory] = useState(saved?.fee_category_id ?? "");
   const [existing, setExisting] = useState(
     saved?.existing_transaction_id ?? "",
@@ -174,6 +188,9 @@ export function ImportGroupEditor({
         )
           return;
         onSave({
+          ...(recipientEligible && category && rememberChoice === category
+            ? { remember_recipient: true }
+            : {}),
           group_id: groupId,
           row_ids: rows.map((row) => row.id),
           action,
@@ -268,6 +285,27 @@ export function ImportGroupEditor({
                 </select>
               </label>
             ) : null}
+            {suggested && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setCategory(suggested.id)}
+              >
+                Użyj kategorii zapisanej dla tego odbiorcy: {suggested.name}
+              </button>
+            )}
+            {recipientEligible && category && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={rememberChoice === category}
+                  onChange={(event) =>
+                    setRememberChoice(event.target.checked ? category : "")
+                  }
+                />
+                Podpowiadaj tę kategorię dla tego odbiorcy
+              </label>
+            )}
             {action === "create" && rows.some((row) => row.bank_fields?.fee) ? (
               <label className="block text-sm">
                 Kategoria opłaty / zwrotu opłaty
