@@ -696,6 +696,16 @@ def worker_in_progress(cfg):
     return False
 
 
+def require_worker_start(worker):
+    started = worker["State"]["StartedAt"]
+    until = dt.datetime.fromisoformat(started) + dt.timedelta(minutes=3)
+    log = subprocess.run(
+        ["/usr/bin/docker", "logs", "--since", started, "--until", until.isoformat(), worker["Id"]],
+        env=ENV, capture_output=True, check=True, timeout=20,
+    )
+    require(b"Starting worker for" in log.stdout + log.stderr, "Worker startup not confirmed")
+
+
 def worker_logs(name, since):
     result = subprocess.run(["/usr/bin/docker", "logs", "--since", since, "--tail", "100", name],
                             env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -782,9 +792,7 @@ def smoke(cfg, expected, stable_data=None):
             "Public asset differs from live frontend image")
     require(docker("exec", names["redis"], "redis-cli", "--raw", "EXISTS",
                    "arq:queue:health-check").strip() == b"1", "Worker health is missing")
-    log = subprocess.run(["/usr/bin/docker", "logs", "--tail", "200", names["worker"]],
-                         env=ENV, capture_output=True, check=True, timeout=20)
-    require(b"Starting worker for" in log.stdout + log.stderr, "Worker startup not confirmed")
+    require_worker_start(rows[names["worker"]])
     return rows
 
 
@@ -816,9 +824,7 @@ def wait_backend_worker(cfg, expected):
                             timeout=10)
             require(json.loads(health) == {"status": "ok", "environment": "production"},
                     "Replacement backend health failed")
-            log = subprocess.run(["/usr/bin/docker", "logs", "--tail", "200", names["worker"]],
-                                 env=ENV, capture_output=True, check=True, timeout=20)
-            require(b"Starting worker for" in log.stdout + log.stderr, "Replacement worker not started")
+            require_worker_start(rows[names["worker"]])
             require(docker("exec", names["redis"], "redis-cli", "--raw", "EXISTS",
                            "arq:queue:health-check").strip() == b"1", "Worker health is missing")
             return
