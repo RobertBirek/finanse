@@ -341,6 +341,7 @@ async def rows(
     db: Database,
     source_id: uuid.UUID | None = None,
     revision_id: uuid.UUID | None = None,
+    unresolved_only: bool = False,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
 ) -> Any:
@@ -351,6 +352,7 @@ async def rows(
             batch_id,
             source_id=source_id,
             revision_id=revision_id,
+            unresolved_only=unresolved_only,
             offset=offset,
             limit=limit,
         )

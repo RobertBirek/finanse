@@ -53,6 +53,7 @@ function Workspace({ batch }: { batch: ImportBatch }) {
   const [comparisonRevision, setComparisonRevision] = useState<string | null>(
     null,
   );
+  const [openOnly, setOpenOnly] = useState(false);
   const [offset, setOffset] = useState(0);
   const publication = `${batch.version}:${batch.sources
     .map(
@@ -65,12 +66,18 @@ function Workspace({ batch }: { batch: ImportBatch }) {
     batch.id,
     {
       source_id: sourceId ?? undefined,
+      unresolved_only: (openOnly && !comparisonRevision) || undefined,
       revision_id: comparisonRevision ?? undefined,
       offset,
       limit: 100,
     },
     publication,
   );
+  const totalRows = rows.data?.total;
+  useEffect(() => {
+    if (totalRows !== undefined && offset > 0 && offset >= totalRows)
+      setOffset(Math.floor(Math.max(0, totalRows - 1) / 100) * 100);
+  }, [totalRows, offset]);
   const [selectedRows, setRows] = useState<Map<string, ImportRow>>(new Map());
   const [recurringCandidate, setRecurringCandidate] = useState<{
     rowId: string;
@@ -408,6 +415,19 @@ function Workspace({ batch }: { batch: ImportBatch }) {
               ) : null,
             )
           )}
+          {!comparisonRevision && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={openOnly}
+                onChange={(event) => {
+                  setOpenOnly(event.target.checked);
+                  setOffset(0);
+                }}
+              />
+              Pokaż tylko nierozliczone pozycje
+            </label>
+          )}
           {rows.isError ? (
             <p role="alert" className="card">
               Nie udało się pobrać wierszy.{" "}
@@ -421,6 +441,8 @@ function Workspace({ batch }: { batch: ImportBatch }) {
             </p>
           ) : rows.isLoading ? (
             <p role="status">Ładowanie wierszy…</p>
+          ) : openOnly && !comparisonRevision && totalRows === 0 ? (
+            <p role="status">Brak nierozliczonych pozycji w tym widoku.</p>
           ) : (
             <ImportRows
               groups={batch.groups}

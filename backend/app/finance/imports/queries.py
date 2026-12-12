@@ -346,6 +346,7 @@ async def list_rows(
     offset: int,
     limit: int,
     revision_id: uuid.UUID | None = None,
+    unresolved_only: bool = False,
 ) -> RowPage:
     if offset < 0 or limit <= 0 or limit > 100:
         raise ImportError("invalid_pagination", "Nieprawidłowy zakres listy.", 422)
@@ -389,6 +390,11 @@ async def list_rows(
             ImportRow.batch_id == batch_id,
         )
     )
+    if unresolved_only:
+        open_ids = _unresolved_rows(owner).with_only_columns(ImportRow.id).correlate(None)
+        statement = statement.where(
+            ImportRow.id.in_(open_ids.where(ImportRow.batch_id == batch_id))
+        )
     if revision_id is None:
         statement = statement.where(ImportSource.current_revision_id == ImportRow.revision_id)
     else:
