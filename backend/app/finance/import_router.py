@@ -23,6 +23,7 @@ from app.finance.imports.auto_post import (
     queue_manual_auto_post,
     set_auto_post_settings,
 )
+from app.finance.imports.card_plan_review import PlanSelection, confirm_plan_observation
 from app.finance.imports.commands import get_command_result, run_preparation_command
 from app.finance.imports.commit import commit_import
 from app.finance.imports.contracts import ImportKind
@@ -210,6 +211,13 @@ async def read_settlement(
     batch_id: uuid.UUID, account_id: uuid.UUID, current_user: Owner, db: Database
 ) -> Any:
     return await _handle(settlement_preview(db, current_user.id, batch_id, account_id))
+
+
+@router.post("/{batch_id}/settlement/card-plan", response_model=BatchDTO)
+async def link_statement_card_plan(
+    batch_id: uuid.UUID, data: PlanSelection, current_user: Owner, db: Database
+) -> Any:
+    return await _handle(confirm_plan_observation(db, current_user.id, batch_id, data))
 
 
 @router.post("/{batch_id}/settlement", response_model=CommitResult)

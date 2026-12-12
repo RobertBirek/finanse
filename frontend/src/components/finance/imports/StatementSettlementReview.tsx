@@ -6,6 +6,7 @@ import {
   type SettlementPreview,
   useConfirmSettlement,
   useReadSettlement,
+  useLinkCardPlan,
 } from "../../../api/bankImports";
 import type { Account, Category } from "../../../api/finance";
 import { categoryPath } from "../../../lib/categories";
@@ -20,6 +21,9 @@ const sectionNames = {
 
 const reasons: Record<string, string> = {
   recorded_evidence: "Wiersz ma zapisane rozliczenie w księdze.",
+  card_plan_confirmed: "Powiązano z planem karty.",
+  card_plan_observation:
+    "Bank wykazał operację w planie ratalnym. Powiązanie zachowa saldo i stan spłat.",
   saved_decision:
     "Ten wiersz ma wcześniejszą decyzję. Nie zmieniamy jej tutaj.",
   source_or_account_review: "Sprawdź rachunek oraz bieżący odczyt źródła.",
@@ -67,7 +71,24 @@ export function StatementSettlementReview({
   const [unknown, setUnknown] = useState(false);
   const read = useReadSettlement(batchId);
   const confirm = useConfirmSettlement(batchId);
-  const busy = read.isPending || confirm.isPending;
+  const linkPlan = useLinkCardPlan(batchId);
+  const busy = read.isPending || confirm.isPending || linkPlan.isPending;
+  async function associate(rowId: string, planId: string) {
+    if (!review || busy || disabled || unknown || review.version !== version)
+      return;
+    try {
+      await linkPlan.mutateAsync({
+        row_id: rowId,
+        plan_id: planId,
+        account_id: accountId,
+        expected_version: review.version,
+      });
+      await load();
+    } catch (error) {
+      setFailed(true);
+      setMessage(importError(error));
+    }
+  }
   const stale = !!review && review.version !== version;
   const selected = review?.rows.filter((row) => selection[row.id]) ?? [];
   const needed = [
@@ -281,6 +302,17 @@ export function StatementSettlementReview({
                           {reasons[row.reason] ??
                             "Sprawdź ten wiersz w trybie ręcznym."}
                         </p>
+                        {row.plan && <p>Plan karty: {row.plan.name}</p>}
+                        {row.reason === "card_plan_observation" && row.plan && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={busy || disabled || stale || unknown}
+                            onClick={() => void associate(row.id, row.plan!.id)}
+                          >
+                            Powiąż z planem karty
+                          </button>
+                        )}
                         {row.target ? (
                           <p>
                             Istniejąca transakcja: {row.target.date} ·{" "}

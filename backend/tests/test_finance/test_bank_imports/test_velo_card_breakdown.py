@@ -215,3 +215,168 @@ async def test_card_plan_observation_is_owner_scoped_read_only_and_uses_current_
         response = await client.get("/api/finance/loans/card-statement-plans")
     assert response.json() == []
     assert await ledger_snapshot(db_session) == before
+
+
+def test_plan_review_only_selects_activation_and_principal() -> None:
+    from app.finance.imports.card_plan_review import observation_dates
+
+    statement = synthetic_statement()
+    keys = observation_dates(statement)
+    assert [r.amount for r in statement.rows if r.key in keys] == [1200000, -74219]
+    activation = next(r for r in statement.rows if r.key in keys and r.amount > 0)
+    duplicate = activation.model_copy(update={"key": "other-activation"})
+    assert not observation_dates(
+        statement.model_copy(update={"rows": [*statement.rows, duplicate]})
+    )
+
+
+@pytest.mark.integration
+async def test_card_plan_review_is_idempotent_and_preserves_ledger(
+    db_session, owner, other_owner, tmp_path, monkeypatch
+) -> None:
+    import uuid
+
+    from app.finance import service
+    from app.finance.credit_card_schemas import CardConfig, PlanCreate
+    from app.finance.credit_cards import create_plan, save_config
+    from app.finance.imports.card_plan_review import PlanSelection, confirm_plan_observation
+    from app.finance.imports.commit import commit_import
+    from app.finance.imports.decisions import save_decisions
+    from app.finance.imports.errors import ImportError
+    from app.finance.imports.preview import prepare_preview
+    from app.finance.imports.schemas import (
+        CommitRequest,
+        DecisionUpdate,
+        ImportDecisionInput,
+        PreviewRequest,
+    )
+    from app.finance.imports.settlement import settlement_preview
+    from app.finance.schemas import AccountCreate, PostingCreate, TransactionCreate
+    from tests.test_finance.test_credit_cards import config
+
+    db = db_session
+    a = await service.create_account(db, owner.id, AccountCreate(name="Card", type="checking"))
+    other = await service.create_account(
+        db, owner.id, AccountCreate(name="Current", type="checking")
+    )
+    await save_config(db, owner.id, a.id, CardConfig(**config()))
+    s = synthetic_statement()
+    from app.documents import service as documents
+    from tests.test_finance.test_bank_imports.review_fixtures import review_case
+
+    monkeypatch.setattr(documents, "UPLOAD_DIR", tmp_path)
+    from app.finance.imports.settlement import confirm_settlement
+    from app.finance.imports.settlement_schemas import SettlementConfirm, SettlementSelection
+
+    case = await review_case(db, owner.id, tmp_path, s)
+    b = case.batch_id
+    t = await service.create_transaction(
+        db,
+        owner.id,
+        TransactionCreate(
+            description="Payout",
+            type="transfer",
+            transaction_date="2026-03-09",
+            postings=[
+                PostingCreate(
+                    account_id=a.id,
+                    source_amount=1200000,
+                    base_amount_pln=1200000,
+                    direction="debit",
+                ),
+                PostingCreate(
+                    account_id=other.id,
+                    source_amount=1200000,
+                    base_amount_pln=1200000,
+                    direction="credit",
+                ),
+            ],
+        ),
+    )
+    plan = await create_plan(
+        db,
+        owner.id,
+        a.id,
+        PlanCreate(
+            request_id=uuid.uuid4(),
+            name="Plan A",
+            source_transaction_id=t.id,
+            principal_pln=1200000,
+            apr="10.99",
+            count=18,
+            first_due="2026-04-14",
+        ),
+    )
+    view = await settlement_preview(db, owner.id, b, a.id)
+    assert not any(row.plan for row in view.rows)
+    debit = next(r for r in view.rows if r.amount == -1200000)
+    g = uuid.uuid4()
+    updated = await save_decisions(
+        db,
+        owner.id,
+        b,
+        DecisionUpdate(
+            expected_version=view.version,
+            decisions=[
+                ImportDecisionInput(
+                    group_id=g,
+                    row_ids=[debit.id],
+                    action="link",
+                    kind="transfer",
+                    account_id=a.id,
+                    existing_transaction_id=t.id,
+                )
+            ],
+        ),
+    )
+    pv = await prepare_preview(
+        db,
+        owner.id,
+        b,
+        PreviewRequest(
+            expected_version=updated.version,
+            group_ids=[g],
+            acknowledgements=["opening_gap:" + str(updated.sources[0].id)],
+        ),
+    )
+    await commit_import(
+        db,
+        owner.id,
+        b,
+        CommitRequest(preview_id=pv.id, request_hash=pv.request_hash),
+        "test-card-payout",
+    )
+    view = await settlement_preview(db, owner.id, b, a.id)
+    charges = [row for row in view.rows if row.status == "create"]
+    assert {row.amount for row in charges} == {-2754, -2466}
+    await confirm_settlement(
+        db,
+        owner.id,
+        b,
+        SettlementConfirm(
+            account_id=a.id,
+            fingerprint=view.fingerprint,
+            confirmed=True,
+            selection=[
+                SettlementSelection(row_id=r.id, category_id=case.category.id) for r in charges
+            ],
+            acknowledgements=list({r.acknowledgement for r in charges if r.acknowledgement}),
+        ),
+        "test-card-costs",
+    )
+    before = await ledger_snapshot(db)
+    for amount in (1200000, -74219):
+        view = await settlement_preview(db, owner.id, b, a.id)
+        row = next(r for r in view.rows if r.amount == amount)
+        assert row.plan and str(row.plan.id) == str(plan["id"])
+        data = PlanSelection(
+            row_id=row.id, account_id=a.id, plan_id=row.plan.id, expected_version=view.version
+        )
+        with pytest.raises(ImportError):
+            await confirm_plan_observation(db, other_owner.id, b, data)
+        result = await confirm_plan_observation(db, owner.id, b, data)
+        assert (await confirm_plan_observation(db, owner.id, b, data)).version == result.version
+    assert result.unresolved_count == 0 and result.commit_state == "committed"
+    view = await settlement_preview(db, owner.id, b, a.id)
+    assert sum(r.reason == "card_plan_confirmed" and r.status == "settled" for r in view.rows) == 2
+    assert await ledger_snapshot(db) == before

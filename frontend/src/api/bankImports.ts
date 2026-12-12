@@ -125,7 +125,7 @@ export interface CardHeaderDecision {
 export interface ImportDecision {
   group_id: string;
   row_ids: string[];
-  action: "create" | "link" | "defer";
+  action: "create" | "link" | "defer" | "card_plan";
   kind?: ImportTransactionKind | null;
   account_id?: string | null;
   other_account_id?: string | null;
@@ -220,6 +220,7 @@ export interface SettlementRow {
   reason: string;
   kind?: "expense" | "income" | null;
   category_id?: string | null;
+  plan?: { id: string; name: string } | null;
   target?: { id: string; description: string; date: string } | null;
   acknowledgement?: string | null;
 }
@@ -549,6 +550,23 @@ export function useReadSettlement(batchId: string) {
           ).data,
       ),
   });
+}
+
+export function useLinkCardPlan(batchId: string) {
+  return useImportMutation(
+    async (data: {
+      row_id: string;
+      plan_id: string;
+      account_id: string;
+      expected_version: number;
+    }) =>
+      (
+        await api.post<ImportBatch>(
+          `${path(batchId)}/settlement/card-plan`,
+          data,
+        )
+      ).data,
+  );
 }
 
 export function useConfirmSettlement(batchId: string) {
