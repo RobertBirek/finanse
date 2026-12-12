@@ -23,6 +23,7 @@ import {
 import { TRANSACTION_TYPES } from "../lib/transactionSearch";
 import { MonthPicker } from "../components/finance/MonthPicker";
 import { AccountStrip } from "../components/finance/AccountStrip";
+import { RecurringExpenseDiscovery } from "../components/finance/RecurringExpenseDiscovery";
 import { FinanceReviewQueue } from "../components/finance/FinanceReviewQueue";
 import { QueryFeedback } from "../components/QueryFeedback";
 import { PageHeader } from "../components/PageHeader";
@@ -151,6 +152,10 @@ export function Finances() {
         </section>
       </div>
       <FinanceReviewQueue />
+      <RecurringExpenseDiscovery
+        accounts={accounts.data ?? []}
+        categories={categories.data ?? []}
+      />
       <AccountStrip mode="links" periodSearch={periodSearch} />
       <section className="my-6" aria-labelledby="finance-month-heading">
         <div className="finance-section-heading flex-wrap">

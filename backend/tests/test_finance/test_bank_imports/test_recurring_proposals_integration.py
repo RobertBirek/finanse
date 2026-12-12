@@ -29,6 +29,7 @@ from app.finance.imports.models import (
     ImportRow,
     ImportSource,
 )
+from app.finance.imports.recurring_discovery import discover_recurring_expenses
 from app.finance.imports.recurring_proposals import propose_recurring_expense
 from app.finance.models import (
     ConditionalRecurringObligation,
@@ -293,6 +294,66 @@ async def test_recurring_suggestion_returns_candidate_without_mutating_persisted
     assert response.proposal.amount_minor == -4900
     assert len(response.evidence) == 3
     assert await _counts(db_session) == before
+
+
+async def test_discovery_lists_only_latest_verified_committed_expense_without_writing(
+    db_session: AsyncSession, owner, other_owner
+) -> None:
+    batch, account_id, staging_row = await _recurring_case(
+        db_session,
+        owner.id,
+        history_observations=(
+            (date(2026, 1, 5), "jan"),
+            (date(2026, 2, 5), "feb"),
+            (date(2026, 3, 5), "mar"),
+        ),
+        current_booking_date=date(2026, 4, 5),
+    )
+    before = await _counts(db_session)
+    page = await discover_recurring_expenses(db_session, owner.id, offset=0, limit=1)
+    (item,) = page.items
+    assert page.next_offset is None
+    assert item.account_id == account_id and item.batch_id == batch.id
+    assert item.row_id != staging_row.id
+    evidence = await db_session.get(ImportEvidence, item.import_evidence_id)
+    assert evidence is not None
+    assert (evidence.row_id, evidence.transaction_id) == (item.row_id, item.transaction_id)
+    assert item.analysis.proposal is not None
+    assert item.analysis.proposal.frequency == "monthly"
+    assert max(entry.occurred_on for entry in item.analysis.evidence) == date(2026, 3, 5)
+    assert not (await discover_recurring_expenses(db_session, other_owner.id, 0, 10)).items
+    assert await _counts(db_session) == before
+
+    # A ledger posting no longer matching its statement cannot supply the third observation.
+    evidence.attributed_source_amount += 1
+    await db_session.flush()
+    assert not (await discover_recurring_expenses(db_session, owner.id, 0, 1)).items
+
+
+async def test_discovery_advances_past_rejected_series(db_session: AsyncSession, owner) -> None:
+    await _recurring_case(
+        db_session,
+        owner.id,
+        history_observations=(
+            (date(2026, 1, 5), "one"),
+            (date(2026, 2, 5), "two"),
+            (date(2026, 3, 5), "three"),
+        ),
+    )
+    await _recurring_case(
+        db_session,
+        owner.id,
+        currency="EUR",
+        history_observations=(
+            (date(2026, 7, 1), "four"),
+            (date(2026, 7, 2), "five"),
+            (date(2026, 7, 3), "six"),
+        ),
+    )
+    first = await discover_recurring_expenses(db_session, owner.id, 0, 1)
+    assert first.items == [] and first.next_offset == 1
+    second = await discover_recurring_expenses(db_session, owner.id, first.next_offset, 1)
+    assert len(second.items) == 1 and second.next_offset is None
 
 
 async def test_import_conditional_obligation_retries_and_concurrent_cards_share_exact_evidence(

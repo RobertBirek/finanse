@@ -329,3 +329,132 @@ for (const mode of ["success", "denied", "unavailable"] as const) {
     api.assertClean();
   });
 }
+
+test("overview discovers recurring expenses on demand and opens an editable draft", async ({
+  page,
+}) => {
+  const api = await fixtures(page);
+  await page.route("**/api/finance/accounts", (route) =>
+    route.fulfill({
+      json: [{ ...account, name: "Konto testowe", currency: "PLN" }],
+    }),
+  );
+  const submissions: unknown[] = [];
+  await page.route("**/api/finance/categories", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "services",
+          name: "Usługi",
+          type: "expense",
+          is_active: true,
+          parent_id: null,
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/finance/cashflow/items", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const draft = route.request().postDataJSON();
+    submissions.push(draft);
+    return route.fulfill({ json: { ...draft, id: "schedule" } });
+  });
+  const offsets: number[] = [];
+  await page.route(
+    "**/api/finance/imports/recurring-expense-proposals?*",
+    (route) => {
+      const offset = Number(
+        new URL(route.request().url()).searchParams.get("offset"),
+      );
+      offsets.push(offset);
+      return route.fulfill({
+        json: submissions.length
+          ? { items: [], next_offset: null }
+          : offset === 0
+            ? { items: [], next_offset: 10 }
+            : {
+                items: [
+                  {
+                    account_id: account.id,
+                    batch_id: "batch",
+                    row_id: "row",
+                    transaction_id: transaction.id,
+                    import_evidence_id: "evidence",
+                    analysis: {
+                      status: "proposed",
+                      reason: null,
+                      proposal: {
+                        target: "new_schedule",
+                        merchant: "syntetyczny abonament",
+                        frequency: "monthly",
+                        amount_kind: "stable",
+                        amount_minor: -4900,
+                        currency: "PLN",
+                        formal_deadline: null,
+                      },
+                      evidence: ["2026-01-05", "2026-02-05", "2026-03-05"].map(
+                        (date) => ({
+                          source: "bank_import",
+                          strong_identity: date,
+                          economic_identity: date,
+                          occurred_on: date,
+                          amount_minor: -4900,
+                          currency: "PLN",
+                        }),
+                      ),
+                      existing_conditional_obligations: [],
+                      existing_conditional_obligation_snapshot: null,
+                    },
+                  },
+                ],
+                next_offset: null,
+              },
+      });
+    },
+  );
+  await page.goto("/finances");
+  await expect(
+    page.getByRole("heading", { name: "Propozycje wydatków cyklicznych" }),
+  ).toBeVisible();
+  expect(offsets).toEqual([]);
+  await page.getByRole("button", { name: "Sprawdź propozycje" }).click();
+  await expect(
+    page.getByText("W tej części historii nie znaleziono propozycji."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Sprawdź kolejne" }).click();
+  await expect(
+    page.getByRole("link", { name: "Transakcja źródłowa" }),
+  ).toHaveAttribute("href", `/finances/transactions?detail=${transaction.id}`);
+  await page
+    .getByRole("button", { name: /Przejrzyj · syntetyczny abonament/ })
+    .click();
+  await page
+    .getByRole("button", {
+      name: "Przygotuj edytowalny formularz harmonogramu",
+    })
+    .click();
+  await expect(page.getByLabel("Nazwa", { exact: true })).toHaveValue(
+    "syntetyczny abonament",
+  );
+  expect(offsets).toEqual([0, 10]);
+  expect(submissions).toEqual([]);
+  const save = page.getByRole("button", { name: "Dodaj pozycję" });
+  await expect(save).toBeDisabled();
+  await page.getByLabel("Kategoria", { exact: true }).selectOption("services");
+  await page.getByLabel("Dzień (1-28)").fill("12");
+  await save.click();
+  await expect(
+    page.getByText("Brak propozycji w sprawdzonej historii."),
+  ).toBeVisible();
+  expect(submissions).toEqual([
+    expect.objectContaining({
+      account_id: account.id,
+      category_id: "services",
+      due_day: 12,
+      fixed_amount_pln: 4900,
+      currency: "PLN",
+    }),
+  ]);
+  expect(api.mutations).toEqual([]);
+  api.assertClean();
+});

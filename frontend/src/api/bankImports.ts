@@ -1,5 +1,10 @@
 import { useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import api from "../lib/api";
 import { useAuthStore } from "../stores/authStore";
@@ -581,6 +586,48 @@ export function useImportRows(
       ),
   });
 }
+interface DiscoveredExpensePage {
+  items: Array<{
+    account_id: string;
+    batch_id: string;
+    row_id: string;
+    transaction_id: string;
+    import_evidence_id: string;
+    analysis: RecurringExpenseProposalResponse;
+  }>;
+  next_offset: number | null;
+}
+
+export function useDiscoveredExpenses() {
+  const actor = useImportActor();
+  return useInfiniteQuery({
+    queryKey: [
+      "finance",
+      "cashflow",
+      "recurring-discovery",
+      actor.ownerId,
+      actor.generation,
+    ],
+    enabled: !!actor.ownerId,
+    initialPageParam: 0,
+    getNextPageParam: (last: DiscoveredExpensePage) => last.next_offset,
+    queryFn: ({ pageParam, signal }) =>
+      guarded(
+        actor,
+        async () =>
+          (
+            await api.get<DiscoveredExpensePage>(
+              `${root}/recurring-expense-proposals`,
+              {
+                params: { offset: pageParam },
+                signal,
+              },
+            )
+          ).data,
+      ),
+  });
+}
+
 export function useRecurringExpenseProposal() {
   const actor = useImportActor();
   return useMutation({
