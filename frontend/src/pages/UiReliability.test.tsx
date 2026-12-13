@@ -320,7 +320,7 @@ describe("calendar and live local date", () => {
     expect(bounds.start_time).toMatch(/Z$/);
     expect(bounds.end_time).toMatch(/Z$/);
     expect(new Date(bounds.start_time).getHours()).toBe(0);
-    expect(new Date(bounds.end_time).getHours()).toBe(23);
+    expect(new Date(bounds.end_time).getHours()).toBe(0);
     expect(
       screen.getByRole("button", { name: "Poprzedni tydzień" }),
     ).toBeInTheDocument();

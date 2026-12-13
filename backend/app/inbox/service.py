@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.inbox.models import InboxItem
 from app.inbox.schemas import InboxItemCreate, InboxItemUpdate, ProcessInboxItem
+from app.pagination import fetch_page
 from app.work.models import Task as WorkTask
 from app.work.schemas import TaskCreate
 from app.work.service import create_task
@@ -25,13 +26,14 @@ async def get_inbox_items(
     is_processed: bool | None = None,
     limit: int = 100,
     offset: int = 0,
+    *,
+    totals: dict[str, int] | None = None,
 ) -> list[InboxItem]:
     stmt = select(InboxItem).where(InboxItem.user_id == user_id)
     if is_processed is not None:
         stmt = stmt.where(InboxItem.is_processed == is_processed)
-    stmt = stmt.order_by(InboxItem.created_at.desc()).limit(limit).offset(offset)
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
+    stmt = stmt.order_by(InboxItem.created_at.desc(), InboxItem.id)
+    return await fetch_page(db, stmt, limit, offset, totals=totals)
 
 
 async def get_inbox_item(
@@ -68,12 +70,29 @@ async def delete_inbox_item(db: AsyncSession, user_id: uuid.UUID, item_id: uuid.
     return True
 
 
+class AlreadyProcessedError(ValueError):
+    pass
+
+
+async def _lock_pending_item(db: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> InboxItem:
+    item = (
+        await db.execute(
+            select(InboxItem)
+            .where(InboxItem.id == item_id, InboxItem.user_id == user_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise ValueError(f"InboxItem {item_id} not found")
+    if item.is_processed:
+        raise AlreadyProcessedError("Inbox item already processed")
+    return item
+
+
 async def classify_inbox_item(
     db: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID
 ) -> InboxItem:
-    item = await get_inbox_item(db, user_id, item_id)
-    if item is None:
-        raise ValueError(f"InboxItem {item_id} not found")
+    item = await _lock_pending_item(db, user_id, item_id)
 
     # Placeholder AI classification — in future this will call an LLM
     keywords_to_type = {
@@ -95,6 +114,7 @@ async def classify_inbox_item(
     item.classified_by = "keyword"
     item.agent_suggestion = {"suggested_type": suggested_type, "confidence": "low"}
     await db.flush()
+    await db.refresh(item, attribute_names=["updated_at"])
     return item
 
 
@@ -104,18 +124,7 @@ async def process_inbox_item(
     """Mark an item processed only after a supported conversion succeeds."""
     if data.target_type not in {"task", "reference"}:
         raise ValueError("This conversion is not available; the inbox item was not processed")
-    item = (
-        await db.execute(
-            select(InboxItem)
-            .where(InboxItem.id == item_id, InboxItem.user_id == user_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if item is None:
-        raise ValueError(f"InboxItem {item_id} not found")
-    if item.is_processed:
-        raise ValueError("Inbox item already processed")
-
+    item = await _lock_pending_item(db, user_id, item_id)
     created_entity = None
 
     if data.target_type == "task":

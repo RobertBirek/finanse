@@ -11,13 +11,11 @@ class InboxItemCreate(BaseModel):
 
 class InboxItemUpdate(BaseModel):
     content: str | None = Field(default=None, min_length=1)
-    target_type: str | None = Field(default=None, max_length=50)
-    target_id: uuid.UUID | None = None
-    is_processed: bool | None = None
+    model_config = {"extra": "forbid"}
 
-    @field_validator("content", "is_processed")
+    @field_validator("content")
     @classmethod
-    def reject_explicit_null(cls, value: str | bool | None) -> str | bool:
+    def reject_explicit_null(cls, value: str | None) -> str:
         if value is None:
             raise ValueError("Field cannot be null")
         return value

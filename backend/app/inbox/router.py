@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from app.inbox.schemas import (
     ProcessInboxItem,
 )
 from app.inbox.service import (
+    AlreadyProcessedError,
     classify_inbox_item,
     create_inbox_item,
     delete_inbox_item,
@@ -39,15 +40,19 @@ async def create_item(
 
 @router.get("/items", response_model=list[InboxItemResponse])
 async def list_items(
+    response: Response,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     is_processed: Annotated[bool | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await get_inbox_items(
-        db, current_user.id, is_processed=is_processed, limit=limit, offset=offset
+    totals: dict[str, int] = {}
+    items = await get_inbox_items(
+        db, current_user.id, is_processed=is_processed, limit=limit, offset=offset, totals=totals
     )
+    response.headers["X-Total-Count"] = str(totals.get("total", len(items)))
+    return items
 
 
 @router.get("/items/{item_id}", response_model=InboxItemResponse)
@@ -94,6 +99,8 @@ async def classify_item(
 ):
     try:
         return await classify_inbox_item(db, current_user.id, item_id)
+    except AlreadyProcessedError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 

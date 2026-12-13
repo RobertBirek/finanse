@@ -16,7 +16,7 @@ export function localDayRange(date: Date) {
   const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
   return {
     start_time: start.toISOString(),
-    end_time: new Date(end.getTime() - 1).toISOString(),
+    end_time: end.toISOString(),
   };
 }
 

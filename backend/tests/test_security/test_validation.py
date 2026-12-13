@@ -23,7 +23,7 @@ NULL_CASES = [
     for field in ("name", "type", "is_active", "is_budget_account")
 ] + [
     (InboxItemUpdate, "/api/inbox/items/", field)
-    for field in ("content", "is_processed")
+    for field in ("content",)
 ]
 LIST_CASES = [
     ("/api/finance/transactions", "app.finance.router", "get_transactions", 200, 50),
@@ -48,9 +48,12 @@ def test_nullable_fields_and_false_values_remain_explicit_updates():
     assert AccountUpdate(closed_at=None, is_active=False).model_dump(exclude_unset=True) == {
         "closed_at": None, "is_active": False,
     }
-    assert InboxItemUpdate(target_id=None, target_type=None, is_processed=False).model_dump(
-        exclude_unset=True
-    ) == {"target_id": None, "target_type": None, "is_processed": False}
+
+
+@pytest.mark.parametrize("field,value", [("is_processed", False), ("target_type", "task"), ("target_id", None)])
+def test_inbox_patch_cannot_change_conversion(field, value):
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        InboxItemUpdate.model_validate({field: value})
 
 
 @pytest.fixture
@@ -143,7 +146,7 @@ async def test_account_patch_rejects_null_atomically_and_allows_clear(db_session
 
 
 @pytest.mark.integration
-async def test_inbox_patch_rejects_null_atomically_and_allows_clear(db_session, async_client, monkeypatch):
+async def test_inbox_patch_protects_conversion(db_session, async_client, monkeypatch):
     from app.inbox.service import create_inbox_item, get_inbox_item
 
     user_id = uuid.uuid4()
@@ -161,7 +164,9 @@ async def test_inbox_patch_rejects_null_atomically_and_allows_clear(db_session, 
         f"/api/inbox/items/{item.id}",
         json={"is_processed": False, "target_id": None, "target_type": None},
     )
+    assert response.status_code == 422
+    response = await async_client.patch(f"/api/inbox/items/{item.id}", json={"content": "Edited"})
     assert response.status_code == 200
     persisted = await get_inbox_item(db_session, user_id, item.id)
-    assert persisted.content == "Original" and persisted.is_processed is False
-    assert persisted.target_id is None and persisted.target_type is None
+    assert persisted.content == "Edited" and persisted.is_processed is True
+    assert persisted.target_id is not None and persisted.target_type == "task"

@@ -58,7 +58,7 @@ class TaskCreate(BaseModel):
     status: str = Field(default="todo", pattern=r"^(todo|in_progress|done|cancelled)$")
     priority: str = Field(default="medium", pattern=r"^(low|medium|high|urgent)$")
     due_date: date | None = None
-    estimated_minutes: int | None = None
+    estimated_minutes: int | None = Field(default=None, ge=0)
     source: str = Field(default="manual", max_length=50)
 
 
@@ -70,8 +70,8 @@ class TaskUpdate(_WorkUpdate):
     status: str | None = Field(default=None, pattern=r"^(todo|in_progress|done|cancelled)$")
     priority: str | None = Field(default=None, pattern=r"^(low|medium|high|urgent)$")
     due_date: date | None = None
-    estimated_minutes: int | None = None
-    actual_minutes: int | None = None
+    estimated_minutes: int | None = Field(default=None, ge=0)
+    actual_minutes: int | None = Field(default=None, ge=0)
 
 
 class TaskResponse(BaseModel):
