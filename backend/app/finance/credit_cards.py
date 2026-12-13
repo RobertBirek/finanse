@@ -36,6 +36,7 @@ from app.finance.credit_card_schemas import (
     PlanCreate,
     StatementCreate,
 )
+from app.finance.credit_card_views import _fields, plan_views, statement_views
 from app.finance.dates import _local_today
 from app.finance.document_guards import lock_document_mutations
 from app.finance.models import Account, Category, FinancialTransaction, LoanAgreement, Posting
@@ -210,18 +211,6 @@ def _audit_data(data: CardInput) -> dict[str, Any]:
     return data.model_dump(mode="json")
 
 
-def _fields(item: Any) -> dict[str, Any]:
-    result = {
-        column.key: getattr(item, column.key)
-        for column in item.__table__.columns
-        if column.key
-        not in {"request_payload", "user_id", "created_at", "updated_at", "request_id"}
-    }
-    if "apr" in result:
-        result["apr"] = format(result["apr"], ".4f")
-    return result
-
-
 async def _retry[Record: CardRecord](
     db: AsyncSession, card: CreditCard, cls: type[Record], data: Any
 ) -> Record | None:
@@ -356,7 +345,7 @@ async def create_statement(
         if overlaps:
             raise CardConflict("Statement overlaps an existing statement")
         item = await _save(db, card, CardStatement(**data.model_dump(exclude={"request_id"})), data)
-    return await _statement_view(db, card, item)
+    return (await statement_views(db, card, [item]))[0]
 
 
 async def create_plan(
@@ -393,7 +382,7 @@ async def create_plan(
         for row in rows:
             db.add(CardInstallment(plan_id=item.id, **row))
         await db.flush()
-    return await _plan_view(db, item)
+    return (await plan_views(db, [item]))[0]
 
 
 async def _owned_plan(db: AsyncSession, card: CreditCard, plan_id: uuid.UUID) -> CardPlan:
@@ -447,7 +436,7 @@ async def replace_schedule(
         new_state={"plan_id": str(item.id), **_audit_data(data)},
     )
     await db.flush()
-    return await _plan_view(db, item)
+    return (await plan_views(db, [item]))[0]
 
 
 async def allocate(
@@ -625,68 +614,10 @@ async def charge(
     return _fields(await _save(db, card, item, data))
 
 
-async def _plan_view(db: AsyncSession, plan: CardPlan) -> dict:
-    rows = (
-        await db.scalars(
-            select(CardInstallment)
-            .where(CardInstallment.plan_id == plan.id)
-            .order_by(CardInstallment.number)
-        )
-    ).all()
-    paid = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(CardAllocation.principal_pln), 0)).where(
-                CardAllocation.plan_id == plan.id
-            )
-        )
-        or 0
-    )
-    return {
-        **_fields(plan),
-        "remaining_principal_pln": plan.principal_pln - paid,
-        "status": "closed" if paid == plan.principal_pln else "active",
-        "installments": [
-            {
-                key: getattr(row, key)
-                for key in ("number", "due_date", "principal_pln", "interest_pln", "fees_pln")
-            }
-            for row in rows
-        ],
-    }
-
-
-async def _statement_view(db: AsyncSession, card: CreditCard, item: CardStatement) -> dict:
-    paid = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(CardAllocation.amount_pln), 0)).where(
-                CardAllocation.statement_id == item.id
-            )
-        )
-        or 0
-    )
-    timely = int(
-        await db.scalar(
-            select(func.coalesce(func.sum(CardAllocation.amount_pln), 0))
-            .join(FinancialTransaction, FinancialTransaction.id == CardAllocation.transaction_id)
-            .where(
-                CardAllocation.statement_id == item.id, FinancialTransaction.date <= item.due_date
-            )
-        )
-        or 0
-    )
-    balance, _ = await _balance(db, card.user_id, card.account_id, item.period_end)
-    return {
-        **_fields(item),
-        "remaining_pln": max(0, item.debt_pln - paid),
-        "minimum_remaining_pln": max(0, item.minimum_pln - paid),
-        "paid_by_due_pln": timely,
-        "reconciliation_difference_pln": max(0, -balance) - item.debt_pln,
-    }
-
-
 async def detail(db: AsyncSession, owner: uuid.UUID, account_id: uuid.UUID) -> dict:
     card = await _card(db, owner, account_id)
-    balance, holds = await _balance(db, owner, account_id, _local_today())
+    today = _local_today()
+    balance, holds = await _balance(db, owner, account_id, today)
     plans = (
         await db.scalars(
             select(CardPlan)
@@ -718,9 +649,9 @@ async def detail(db: AsyncSession, owner: uuid.UUID, account_id: uuid.UUID) -> d
     return {
         **_fields(card),
         **card_position(card.limit_pln, balance, holds),
-        "as_of": _local_today(),
-        "plans": [await _plan_view(db, row) for row in plans],
-        "statements": [await _statement_view(db, card, row) for row in statements],
+        "as_of": today,
+        "plans": await plan_views(db, plans),
+        "statements": await statement_views(db, card, statements),
         "allocations": [_fields(row) for row in allocations],
         "charges": [_fields(row) for row in charges],
     }

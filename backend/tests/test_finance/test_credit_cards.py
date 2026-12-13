@@ -675,3 +675,43 @@ async def test_foreign_statement_id_does_not_reveal_whether_it_has_allocations(d
         url = BASE.format(card.id)
         await client.put(url, json=config())
         assert (await client.delete(url + "/statements/" + statement["id"])).status_code == 404
+
+
+async def test_statement_history_batches_queries_and_preserves_closing_balances(db_session):
+    from sqlalchemy import event
+
+    owner, card, payer, category = await setup(db_session)
+    await debit(db_session, owner, card, category)
+    await payment(db_session, owner, card, payer)
+    url = BASE.format(card.id)
+    connection = (await db_session.connection()).sync_connection
+    queries = []
+
+    def record_query(conn, cursor, statement, parameters, context, executemany):
+        queries.append(statement)
+
+    async with client_for(db_session, owner) as client:
+        await client.put(url, json=config())
+        counts = []
+        for start, end, due, debt in [
+            ("2026-09-18", "2026-10-17", "2026-11-13", 100000),
+            ("2026-10-18", "2026-11-17", "2026-12-13", 50000),
+        ]:
+            result = await client.post(url + "/statements", json={
+                "request_id": str(uuid.uuid4()), "period_start": start, "period_end": end,
+                "due_date": due, "debt_pln": debt, "minimum_pln": 3000,
+                "source_reference": f"bank statement {end}",
+            })
+            assert result.status_code == 201, result.text
+            queries.clear()
+            event.listen(connection, "before_cursor_execute", record_query)
+            try:
+                response = await client.get(url)
+            finally:
+                event.remove(connection, "before_cursor_execute", record_query)
+            counts.append(len(queries))
+            rows = response.json()["statements"]
+            assert len(rows) == len(counts)
+            assert all(row["reconciliation_difference_pln"] == 0 for row in rows)
+        assert counts[0] == counts[1] > 0
+        assert [row["debt_pln"] for row in rows] == [50000, 100000]
