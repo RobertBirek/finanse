@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from random import Random
 from types import SimpleNamespace
 
 import pytest
@@ -25,6 +26,32 @@ from app.main import app
 
 
 class TestDoubleEntryInvariant:
+    def test_split_expenses_balance_in_any_order_and_reject_one_grosz_difference(self):
+        rng = Random(907)
+        for count in range(1, 17):
+            amounts = [rng.randint(1, 10**9) for _ in range(count)]
+            postings = [
+                PostingCreate(
+                    category_id=uuid.uuid4(),
+                    source_amount=amount,
+                    base_amount_pln=amount,
+                    direction="credit",
+                )
+                for amount in amounts
+            ]
+            account = PostingCreate(
+                account_id=uuid.uuid4(),
+                source_amount=sum(amounts),
+                base_amount_pln=sum(amounts),
+                direction="debit",
+            )
+            postings.append(account)
+            rng.shuffle(postings)
+            _validate_posting_sum(postings, "expense")
+            account.base_amount_pln += 1
+            with pytest.raises(ValueError, match="must equal 0"):
+                _validate_posting_sum(postings, "expense")
+
     def test_valid_postings_sum_to_zero(self):
         """Debit and credit both use positive base_amount_pln — signs from direction."""
         acc1 = uuid.uuid4()

@@ -14,6 +14,7 @@ import {
 import { invalidateFinanceLedger } from "./financeInvalidation";
 
 export function useTransactions(params?: {
+  project_id?: string;
   account_id?: string;
   limit?: number;
 }) {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { fixtures } from "./fixtures";
 import { loanFixtures, loanId, installmentId } from "./loan-fixtures";
 
 function installmentStatus(page: Page, status: string) {
@@ -390,4 +391,23 @@ test("switches between a card plan and Allegro Pay when agreements cannot load",
   ).toBeVisible();
   await expect(page.getByRole("form", { name: "Dodaj zakup" })).toHaveCount(0);
   await expect(page.getByText("Spłata planu: 50,00 PLN")).toHaveCount(0);
+});
+
+test("loan schedule error remains readable when agreements fail", async ({
+  page,
+}) => {
+  await fixtures(page);
+  await page.route("**/api/finance/loans", (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
+  await page.route("**/api/finance/loans/card-statement-plans", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto("/finances/loans");
+  await expect(page.getByText(/Nie udało się pobrać umów/)).toBeVisible();
+  const scan = await new AxeBuilder({ page })
+    .include('section[aria-label="Nadchodzące raty"]')
+    .withRules(["color-contrast"])
+    .analyze();
+  expect(scan.violations).toEqual([]);
 });

@@ -31,8 +31,12 @@ function addDays(d: Date, n: number) {
 }
 
 function addMonths(d: Date, n: number) {
-  const date = new Date(d.getFullYear(), d.getMonth() + n, 1);
-  return date;
+  const last = new Date(d.getFullYear(), d.getMonth() + n + 1, 0);
+  return new Date(
+    last.getFullYear(),
+    last.getMonth(),
+    Math.min(d.getDate(), last.getDate()),
+  );
 }
 
 function formatDate(d: Date) {
@@ -79,14 +83,14 @@ function formatTime(iso: string) {
 
 export function Calendar() {
   const [viewMode, setViewMode] = useState<ViewMode>("week");
-  const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
-  const [monthDate, setMonthDate] = useState(() => new Date());
+  const [anchor, setAnchor] = useState(() => new Date());
+  const weekStart = useMemo(() => getMonday(anchor), [anchor]);
 
   const now = useLocalNow();
   const isCurrentWeek = sameDay(getMonday(now), weekStart);
   const isCurrentMonth =
-    now.getMonth() === monthDate.getMonth() &&
-    now.getFullYear() === monthDate.getFullYear();
+    now.getMonth() === anchor.getMonth() &&
+    now.getFullYear() === anchor.getFullYear();
 
   // Compute visible range
   const range = useMemo(() => {
@@ -94,7 +98,7 @@ export function Calendar() {
       const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
       return { days, start: formatDate(days[0]), end: formatDate(days[6]) };
     } else {
-      const first = getFirstOfMonth(monthDate);
+      const first = getFirstOfMonth(anchor);
       const startPad = (first.getDay() + 6) % 7; // Monday = 0
       const totalDays = 42;
       const days = Array.from({ length: totalDays }, (_, i) =>
@@ -106,7 +110,7 @@ export function Calendar() {
         end: formatDate(days[totalDays - 1]),
       };
     }
-  }, [viewMode, weekStart, monthDate]);
+  }, [viewMode, weekStart, anchor]);
 
   // Fetch data for visible range
   const blocksQuery = useTimeBlocks({
@@ -146,24 +150,17 @@ export function Calendar() {
   }, [tasks]);
 
   // Navigation
-  const prev = () => {
-    if (viewMode === "week") setWeekStart((d) => addDays(d, -7));
-    else setMonthDate((d) => addMonths(d, -1));
+  const move = (step: number) => {
+    setAnchor((day) =>
+      viewMode === "week" ? addDays(day, 7 * step) : addMonths(day, step),
+    );
   };
-  const next = () => {
-    if (viewMode === "week") setWeekStart((d) => addDays(d, 7));
-    else setMonthDate((d) => addMonths(d, 1));
-  };
-  const today = () => {
-    setWeekStart(getMonday(now));
-    setMonthDate(now);
-    setViewMode("week");
-  };
+  const today = () => setAnchor(now);
 
   const headerLabel =
     viewMode === "week"
       ? `${range.days[0].toLocaleDateString("pl-PL")} – ${range.days[6].toLocaleDateString("pl-PL")}`
-      : `${monthNames[monthDate.getMonth()]} ${monthDate.getFullYear()}`;
+      : `${monthNames[anchor.getMonth()]} ${anchor.getFullYear()}`;
 
   return (
     <div className="page-workspace">
@@ -194,7 +191,7 @@ export function Calendar() {
               label={
                 viewMode === "week" ? "Poprzedni tydzień" : "Poprzedni miesiąc"
               }
-              onClick={prev}
+              onClick={() => move(-1)}
             />
             <button
               onClick={today}
@@ -212,7 +209,7 @@ export function Calendar() {
               label={
                 viewMode === "week" ? "Następny tydzień" : "Następny miesiąc"
               }
-              onClick={next}
+              onClick={() => move(1)}
             />
           </>
         }
@@ -227,23 +224,11 @@ export function Calendar() {
           void tasksQuery.refetch();
         }}
       >
-        {blocks?.length === 100 && (
-          <p className="mb-4 text-sm text-amber-300">
-            Załadowano pierwsze 100 bloków. Plan może nie zawierać wszystkich
-            bloków.
-          </p>
-        )}
-        {tasks?.length === 500 && (
-          <p className="mb-4 text-sm text-amber-300">
-            Załadowano pierwsze 500 zadań. Plan może nie zawierać wszystkich
-            zadań.
-          </p>
-        )}
         <div className="space-y-3 lg:hidden" role="region" aria-label="Agenda">
           {range.days
             .filter(
               (day) =>
-                viewMode === "week" || day.getMonth() === monthDate.getMonth(),
+                viewMode === "week" || day.getMonth() === anchor.getMonth(),
             )
             .map((day) => (
               <DayCell
@@ -300,7 +285,7 @@ export function Calendar() {
                 const dayBlocks = blocksByDay.get(key) || [];
                 const dayTasks = tasksByDay.get(key) || [];
                 const isToday = sameDay(now, day);
-                const isOtherMonth = day.getMonth() !== monthDate.getMonth();
+                const isOtherMonth = day.getMonth() !== anchor.getMonth();
 
                 return (
                   <DayCell
@@ -341,6 +326,11 @@ function DayCell({
   dimmed?: boolean;
   agenda?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const limit = compact ? 2 : 10;
+  const hiddenCount =
+    Math.max(0, blocks.length - limit) + Math.max(0, tasks.length - limit);
+  const end = agenda || expanded ? undefined : limit;
   return (
     <div
       aria-current={isToday ? "date" : undefined}
@@ -374,12 +364,12 @@ function DayCell({
           <p className="text-sm text-gray-400">Brak zaplanowanych pozycji.</p>
         )}
         {/* Time blocks */}
-        {blocks.slice(0, agenda ? undefined : compact ? 2 : 10).map((b) => (
+        {blocks.slice(0, end).map((b) => (
           <div
             key={b.id}
             className={`px-1.5 py-0.5 rounded-sm text-sm border-l-2 ${blockColors[b.block_type] || blockColors.shallow}`}
           >
-            {compact ? (
+            {compact && !expanded ? (
               <span className="truncate block">
                 {b.title || formatTime(b.start_time)}
               </span>
@@ -395,7 +385,7 @@ function DayCell({
         ))}
 
         {/* Tasks with due dates */}
-        {tasks.slice(0, agenda ? undefined : compact ? 2 : 10).map((t) => (
+        {tasks.slice(0, end).map((t) => (
           <div
             key={t.id}
             className={`px-1.5 py-0.5 rounded-sm text-sm border-l-2 ${
@@ -404,7 +394,7 @@ function DayCell({
                 : taskPriorityColors[t.priority] || taskPriorityColors.medium
             }`}
           >
-            {compact ? (
+            {compact && !expanded ? (
               <span className="truncate block">{t.title}</span>
             ) : (
               <p className="font-medium break-words">{t.title}</p>
@@ -412,17 +402,17 @@ function DayCell({
           </div>
         ))}
 
-        {/* Overflow indicator */}
-        {!agenda &&
-          (blocks.length > (compact ? 2 : 10) ||
-            tasks.length > (compact ? 2 : 10)) && (
-            <p className="text-xs text-gray-600 px-1">
-              +
-              {Math.max(0, blocks.length - (compact ? 2 : 10)) +
-                Math.max(0, tasks.length - (compact ? 2 : 10))}{" "}
-              więcej
-            </p>
-          )}
+        {!agenda && hiddenCount > 0 && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Zwiń" : "Pokaż więcej"} — ${day.toLocaleDateString("pl-PL")}`}
+            onClick={() => setExpanded((value) => !value)}
+            className="min-h-11 text-sm text-advisor-300 underline"
+          >
+            {expanded ? "Zwiń" : `+${hiddenCount} więcej`}
+          </button>
+        )}
       </div>
     </div>
   );

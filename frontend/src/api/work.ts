@@ -43,11 +43,11 @@ export interface TimeBlock {
   updated_at: string;
 }
 
-export function useProjects(params?: { status?: string }) {
+export function useProjects() {
   return useQuery({
-    queryKey: ["work", "projects", params],
+    queryKey: ["work", "projects"],
     queryFn: async () => {
-      const { data } = await api.get<Project[]>("/work/projects", { params });
+      const { data } = await api.get<Project[]>("/work/projects");
       return data;
     },
   });

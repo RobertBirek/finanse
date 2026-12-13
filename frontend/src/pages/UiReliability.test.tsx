@@ -333,6 +333,45 @@ describe("calendar and live local date", () => {
     fireEvent.click(screen.getByRole("button", { name: "Następny miesiąc" }));
     expect(screen.getByText("Luty 2026")).toBeInTheDocument();
   });
+  it("keeps the selected period across calendar modes and jumps to today in place", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 31, 12));
+    render(<Calendar />);
+    const click = (name: string) =>
+      fireEvent.click(screen.getByRole("button", { name }));
+    click("Następny tydzień");
+    click("Miesiąc");
+    expect(screen.getByText("Luty 2026")).toBeInTheDocument();
+    click("Następny miesiąc");
+    click("Tydzień");
+    expect(screen.getByText("2.03.2026 – 8.03.2026")).toBeInTheDocument();
+    click("Miesiąc");
+    click("Dzisiaj");
+    expect(screen.getByText("Styczeń 2026")).toBeInTheDocument();
+  });
+  it("expands hidden entries without marking a complete page as partial", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 20, 12));
+    mocks.tasks.mockReturnValue(
+      query(
+        Array.from({ length: 500 }, (_, i) => ({
+          id: String(i),
+          title: `Pozycja ${i}`,
+          due_date: i < 3 ? "2026-01-20" : null,
+          status: "todo",
+          priority: "low",
+        })),
+      ),
+    );
+    render(<Calendar />);
+    fireEvent.click(screen.getByRole("button", { name: "Miesiąc" }));
+    expect(screen.queryByText(/pierwsze 500/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Pozycja 2")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Pokaż więcej/ }));
+    expect(screen.getAllByText("Pozycja 2")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /Zwiń/ }));
+    expect(screen.getAllByText("Pozycja 2")).toHaveLength(1);
+  });
   it("reports calendar failures rather than displaying empty days", () => {
     mocks.blocks.mockReturnValue({ ...query(undefined), isError: true });
     render(<Calendar />);
