@@ -147,6 +147,8 @@ class RowDTO(ImportDTO):
     candidate_ids: list[uuid.UUID] = Field(default_factory=list)
     decision: dict[str, object] | None = None
     auto_post_reason: str | None = None
+    can_remember_recipient: bool = False
+    recipient_category_id: uuid.UUID | None = None
 
 
 class RowPage(ImportDTO):
@@ -170,6 +172,7 @@ TransactionKind = Literal["expense", "income", "expense_refund", "transfer", "ex
 class ImportDecisionInput(ImportDTO):
     group_id: uuid.UUID
     row_ids: list[uuid.UUID] = Field(min_length=1)
+    remember_recipient: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     action: ImportAction
     kind: TransactionKind | None = None
     account_id: uuid.UUID | None = None

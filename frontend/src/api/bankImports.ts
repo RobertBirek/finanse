@@ -123,6 +123,7 @@ export interface CardHeaderDecision {
   debt_definition_confirmed: boolean;
 }
 export interface ImportDecision {
+  remember_recipient?: boolean;
   group_id: string;
   row_ids: string[];
   action: "create" | "link" | "defer" | "card_plan";
@@ -154,6 +155,8 @@ export interface ImportBatch {
   groups: ImportGroup[];
 }
 export interface ImportRow {
+  can_remember_recipient?: boolean;
+  recipient_category_id?: string | null;
   id: string;
   source_id: string;
   revision_id: string;

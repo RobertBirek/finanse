@@ -412,3 +412,13 @@ class ImportBankIdentity(ImportOwned):
     )
     currency: Mapped[str] = mapped_column(String(3))
     strong_reference: Mapped[str] = mapped_column(String(255))
+
+
+class ImportRecipientHint(ImportOwned):
+    __tablename__ = "bank_import_recipient_hints"
+    __table_args__ = (
+        UniqueConstraint("user_id", "recipient_key", name="uq_import_recipient_hint"),
+    )
+
+    recipient_key: Mapped[str] = mapped_column(String(64))
+    category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("categories.id", ondelete="CASCADE"))

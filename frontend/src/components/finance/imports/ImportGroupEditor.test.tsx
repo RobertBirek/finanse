@@ -66,3 +66,40 @@ it("uses sorted full paths for both operation and fee, keeping the existing type
     expect.objectContaining({ category_id: "gas", fee_category_id: "water" }),
   );
 });
+
+it("lets the user apply a recipient suggestion and remember a different category explicitly", () => {
+  const onSave = vi.fn();
+  const row = rowFixture({
+    can_remember_recipient: true,
+    recipient_category_id: "gas",
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ImportGroupEditor
+        batchId="batch-a"
+        rows={[row]}
+        accounts={[]}
+        categories={categorySelectFixture}
+        sources={[]}
+        pending={false}
+        onSave={onSave}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Użyj kategorii zapisanej/ }),
+  );
+  expect(screen.getByLabelText("Kategoria")).toHaveValue("gas");
+  const remember = screen.getByLabelText(
+    "Podpowiadaj tę kategorię dla tego odbiorcy",
+  );
+  expect(remember).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText("Kategoria"), {
+    target: { value: "water" },
+  });
+  fireEvent.click(remember);
+  fireEvent.submit(screen.getByRole("form"));
+  expect(onSave).toHaveBeenCalledWith(
+    expect.objectContaining({ category_id: "water", remember_recipient: true }),
+  );
+});
