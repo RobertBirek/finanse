@@ -5,7 +5,11 @@ import pytest
 from app.finance.entities import create_category
 from app.finance.imports.decisions import save_decisions
 from app.finance.imports.queries import list_rows
-from app.finance.imports.recipient_hints import recipient_key
+from app.finance.imports.recipient_hints import (
+    delete_recipient_hint,
+    list_recipient_hints,
+    recipient_key,
+)
 from app.finance.imports.schemas import DecisionUpdate
 from app.finance.schemas import CategoryCreate
 from tests.test_finance.test_bank_imports.review_fixtures import additional_source, review_case
@@ -78,3 +82,16 @@ async def test_two_recipients_same_title_future_hints_require_separate_opt_in(
         ),
     )
     assert await suggestions() == [case.category.id, other.id]
+
+    saved = await list_recipient_hints(db_session, owner.id)
+    assert {hint.account_suffix for hint in saved} == {"0001", "0002"}
+    assert await list_recipient_hints(db_session, uuid.uuid4()) == []
+    hint = next(hint for hint in saved if hint.account_suffix == "0001")
+    await delete_recipient_hint(db_session, uuid.uuid4(), hint.id)
+    assert await suggestions() == [case.category.id, other.id]
+    await delete_recipient_hint(db_session, owner.id, hint.id)
+    await delete_recipient_hint(db_session, owner.id, hint.id)
+    assert await suggestions() == [None, other.id]
+    assert [item.account_suffix for item in await list_recipient_hints(db_session, owner.id)] == [
+        "0002"
+    ]
