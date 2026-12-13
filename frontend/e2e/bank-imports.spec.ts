@@ -72,6 +72,8 @@ async function importFixtures(
           key: request.headers()["idempotency-key"],
         });
       }
+      if (method === "GET" && path.endsWith("/imports/recipient-hints"))
+        return route.fulfill({ json: [] });
       if (method === "GET" && path.endsWith("/imports/auto-post-settings"))
         return route.fulfill({
           json: {

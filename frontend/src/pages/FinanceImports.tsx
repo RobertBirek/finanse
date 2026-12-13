@@ -3,6 +3,7 @@ import { useImportActor, useImportHistory } from "../api/bankImports";
 import { listPage, setListPage } from "../lib/listPage";
 import { ImportUpload } from "../components/finance/imports/ImportUpload";
 import { PageHeader } from "../components/PageHeader";
+import { RecipientHints } from "../components/finance/imports/RecipientHints";
 import { StatementAutoPostSettings } from "../components/finance/imports/StatementAutoPostSettings";
 
 export function FinanceImports() {
@@ -52,9 +53,12 @@ export function FinanceImports() {
       {kind === "loan_schedule" ? (
         <p className="card mb-4">Harmonogram nie księguje spłat</p>
       ) : (
-        <StatementAutoPostSettings
-          key={`${actor.ownerId}:${actor.generation}`}
-        />
+        <>
+          <StatementAutoPostSettings
+            key={`${actor.ownerId}:${actor.generation}`}
+          />
+          <RecipientHints key={`recipient-hints:${actor.ownerId}:${actor.generation}`} />
+        </>
       )}
       <ImportUpload
         key={`${actor.ownerId}:${actor.generation}:${kind}`}

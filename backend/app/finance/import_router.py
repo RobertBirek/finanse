@@ -6,7 +6,7 @@ from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Query, UploadFile
+from fastapi import APIRouter, Depends, Header, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
@@ -34,6 +34,11 @@ from app.finance.imports.matching import get_candidates
 from app.finance.imports.models import ImportBatch, ImportRow, ImportSource
 from app.finance.imports.preview import prepare_preview
 from app.finance.imports.queries import get_batch, list_import_history, list_rows
+from app.finance.imports.recipient_hints import (
+    SavedRecipientHint,
+    delete_recipient_hint,
+    list_recipient_hints,
+)
 from app.finance.imports.recurring_discovery import (
     DiscoveredExpensePage,
     SeriesDecision,
@@ -182,6 +187,17 @@ async def set_statement_auto_post_settings(
     data: AutoPostSettings, current_user: Owner, db: Database
 ) -> Any:
     return await _handle(set_auto_post_settings(db, current_user.id, data))
+
+
+@router.get("/recipient-hints", response_model=list[SavedRecipientHint])
+async def get_recipient_hints(current_user: Owner, db: Database) -> list[SavedRecipientHint]:
+    return await list_recipient_hints(db, current_user.id)
+
+
+@router.delete("/recipient-hints/{hint_id}", status_code=204)
+async def remove_recipient_hint(hint_id: uuid.UUID, current_user: Owner, db: Database) -> Response:
+    await delete_recipient_hint(db, current_user.id, hint_id)
+    return Response(status_code=204)
 
 
 @router.get("/recurring-expense-proposals")
