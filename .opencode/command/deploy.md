@@ -77,6 +77,13 @@ wydania oraz rozbieżności z zatwierdzonym stanem produkcji.
    schematem. Gdy potrzebna jest zmiana, dołącz przełączenie i osobne
    dowody `rehearsal` oraz `after_rollout` do jednego arkusza wydania.
    Zobacz „Stałe wskazanie narzędzia odtwarzania”.
+   Gdy instalujesz nowy runtime, rozpakuj pakiet do prywatnego katalogu,
+   usuń zapis grupowy i publiczny z rozpakowanych plików oraz katalogów
+   bez zmiany bitów wykonywania. Po instalacji uruchom odczytową kontrolę
+   `restore_runtime_pointer.py --check-target <fizyczny-katalog> --revision <pełny-SHA>`
+   przejrzanym helperem zawierającym tę opcję. Pod blokadą wydania ponów tę
+   kontrolę przed zatrzymaniem usług i ponownie przed zmianą schematu.
+   Błąd kończy przygotowanie wydania.
    Uruchom testy, lint, typy i build. Przygotuj wersjonowany pakiet przez
    `ops/prepare_release.py` i skontroluj wynikowy Compose. Zmiana
    `backend/requirements.txt` wymaga nowego, zweryfikowanego runtime; nie obchodź

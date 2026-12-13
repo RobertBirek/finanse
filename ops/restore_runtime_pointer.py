@@ -86,9 +86,7 @@ def _inhibited(root_fd: int) -> bool:
     return True
 
 
-def inspect_pointer(
-    root: Path, *, owner_uid: int = 0, allow_inhibited: bool = False
-) -> Path:
+def inspect_pointer(root: Path, *, owner_uid: int = 0, allow_inhibited: bool = False) -> Path:
     """Resolve only a relative, versioned direct child of the trusted root."""
     try:
         with _root_directory(root, owner_uid) as fd:
@@ -118,9 +116,7 @@ def inhibit_restore(root: Path, *, owner_uid: int = 0) -> None:
         os.fsync(fd)
 
 
-def clear_restore_inhibition(
-    root: Path, *, expected_current: Path, owner_uid: int = 0
-) -> None:
+def clear_restore_inhibition(root: Path, *, expected_current: Path, owner_uid: int = 0) -> None:
     """Caller must have confirmed the actual schema and the expected runtime."""
     with _root_directory(root, owner_uid) as fd:
         if _current(fd, root, owner_uid) != expected_current:
@@ -131,6 +127,30 @@ def clear_restore_inhibition(
         _secure(info, owner_uid)
         os.unlink(INHIBITION, dir_fd=fd)
         os.fsync(fd)
+
+
+def _approved_target_name(root: Path, target: Path, approved_revision: str) -> str:
+    if target.parent != root or not FULL_REVISION.fullmatch(approved_revision):
+        raise PointerError("target_invalid")
+    expected_name = (
+        LEGACY_NAME
+        if target.name == LEGACY_NAME and approved_revision == LEGACY_REVISION
+        else f"restore-runtime-{approved_revision[:12]}"
+    )
+    if target.name != expected_name:
+        raise PointerError("revision_mismatch")
+    return expected_name
+
+
+def check_target(root: Path, target: Path, approved_revision: str, *, owner_uid: int = 0) -> Path:
+    """Check activation's target requirements without changing the pointer."""
+    name = _approved_target_name(root, target, approved_revision)
+    try:
+        with _root_directory(root, owner_uid) as fd:
+            _validate_target(fd, name, owner_uid)
+    except OSError as error:
+        raise PointerError("target_unavailable") from error
+    return target
 
 
 def activate_pointer(
@@ -146,17 +166,9 @@ def activate_pointer(
     This low-level function does not authenticate an approval, validate a
     migration graph, acquire the orchestration lock, or repair an invalid pin.
     """
-    if target.parent != root or not FULL_REVISION.fullmatch(approved_revision):
-        raise PointerError("target_invalid")
-    expected_name = (
-        LEGACY_NAME
-        if target.name == LEGACY_NAME and approved_revision == LEGACY_REVISION
-        else f"restore-runtime-{approved_revision[:12]}"
-    )
-    if target.name != expected_name:
-        raise PointerError("revision_mismatch")
+    name = _approved_target_name(root, target, approved_revision)
     with _root_directory(root, owner_uid) as fd:
-        _validate_target(fd, target.name, owner_uid)
+        _validate_target(fd, name, owner_uid)
         if _current(fd, root, owner_uid) != expected_current:
             raise PointerError("current_changed")
         if target == expected_current:
@@ -189,12 +201,21 @@ def pointer_action(
 
 def main(*, owner_uid: int = 0) -> int:
     parser = argparse.ArgumentParser(
-        description="Read a trusted restore-runtime pointer."
+        description="Read a trusted restore-runtime pointer or check an activation target."
     )
     parser.add_argument("--root", type=Path, default=Path("/usr/local/lib/finanse"))
+    parser.add_argument("--check-target", type=Path)
+    parser.add_argument("--revision")
     args = parser.parse_args()
+    if (args.check_target is None) != (args.revision is None):
+        parser.error("--check-target and --revision must be used together")
     try:
-        print(inspect_pointer(args.root, owner_uid=owner_uid))
+        result = (
+            inspect_pointer(args.root, owner_uid=owner_uid)
+            if args.check_target is None
+            else check_target(args.root, args.check_target, args.revision, owner_uid=owner_uid)
+        )
+        print(result)
     except PointerError as error:
         parser.exit(2, f"{error}\n")
     return 0

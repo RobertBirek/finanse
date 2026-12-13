@@ -196,3 +196,42 @@ def test_scheduled_restore_refuses_execution_after_lock_owner_exit(tmp_path: Pat
     ptr.clear_restore_inhibition(tmp_path, expected_current=target, owner_uid=uid)
     assert scheduled().returncode == 0
     assert log.is_file()
+
+
+def test_candidate_check_rejects_archive_permissions_before_activation(tmp_path: Path) -> None:
+    target = runtime(tmp_path, NEW)
+    old = runtime(tmp_path, OLD, legacy=True)
+    pointer = tmp_path / "restore-runtime-current"
+    pointer.symlink_to(old.name)
+    script = target / "ops/restore-verify.sh"
+    script.parent.chmod(0o775)
+    script.chmod(0o775)
+    module_path = Path(__file__).resolve().parents[3] / "ops/restore_runtime_pointer.py"
+    command = [
+        sys.executable,
+        "-B",
+        str(module_path),
+        "--root",
+        str(tmp_path),
+        "--check-target",
+        str(target),
+        "--revision",
+        NEW,
+    ]
+    if os.getuid() != 0:
+        ptr = module("restore_runtime_pointer")
+        with pytest.raises(ptr.PointerError, match="writable_path"):
+            ptr.check_target(tmp_path, target, NEW, owner_uid=os.getuid())
+        script.parent.chmod(0o750)
+        script.chmod(0o750)
+        assert ptr.check_target(tmp_path, target, NEW, owner_uid=os.getuid()) == target
+    else:
+        refusal = subprocess.run(command, capture_output=True, check=False)
+        assert refusal.returncode == 2 and b"writable_path" in refusal.stderr
+        script.parent.chmod(0o750)
+        refusal = subprocess.run(command, capture_output=True, check=False)
+        assert refusal.returncode == 2 and b"writable_path" in refusal.stderr
+        script.chmod(0o750)
+        accepted = subprocess.run(command, capture_output=True, check=True, text=True)
+        assert accepted.stdout.strip() == str(target)
+    assert pointer.readlink() == Path(old.name)
