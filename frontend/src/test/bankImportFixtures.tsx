@@ -247,6 +247,7 @@ export function installImportServer(
           is_active: true,
         })),
       );
+    if (path === "/finance/imports/recipient-hints") return respond([]);
     if (path === "/finance/imports/auto-post-settings")
       return respond({
         enabled: false,

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { Link, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { FinanceImports } from "./FinanceImports";
@@ -36,6 +42,51 @@ function userUpload(...files: File[]) {
 }
 
 describe("bank statement upload", () => {
+  it("shows a masked recipient and removes its hint after confirmation", async () => {
+    let present = true;
+    server = installImportServer({
+      onRequest: ({ url, method }) => {
+        if (url.endsWith("/recipient-hints")) {
+          return present
+            ? [
+                {
+                  id: "hint-a",
+                  category_id: "category-a",
+                  account_suffix: "0123",
+                  updated_at: "2026-11-25T10:00:00Z",
+                },
+              ]
+            : [];
+        }
+        if (url.endsWith("/recipient-hints/hint-a") && method === "delete") {
+          present = false;
+          return null;
+        }
+      },
+    });
+    renderImportPage();
+    expect(await screen.findByText("Rachunek •••• 0123")).toBeVisible();
+    const panel = within(
+      screen.getByRole("region", {
+        name: "Podpowiedzi kategorii dla odbiorców Velo",
+      }),
+    );
+    expect(await panel.findByText("Zakupy")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Usuń podpowiedź: Rachunek/ }),
+    );
+    expect(server.requests.some(({ method }) => method === "delete")).toBe(
+      false,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Potwierdź usunięcie podpowiedzi" }),
+    );
+    expect(
+      await screen.findByText("Brak zapisanych podpowiedzi."),
+    ).toBeVisible();
+    expect(screen.queryByText("Rachunek •••• 0123")).not.toBeInTheDocument();
+  });
+
   it("persists opt-in without starting an existing statement", async () => {
     const config = {
       enabled: false,
