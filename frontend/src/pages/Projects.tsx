@@ -4,19 +4,14 @@ import { Dialog } from "../components/Dialog";
 import { QueryFeedback } from "../components/QueryFeedback";
 import { PageHeader } from "../components/PageHeader";
 import { useProjects, useCreateProject } from "../api/work";
+import { projectStatusLabels } from "../lib/projectStatus";
+import { formatCalendarDate } from "../lib/date";
 
-const statusLabels: Record<string, string> = {
-  active: "Aktywny",
-  on_hold: "Wstrzymany",
-  completed: "Zakończony",
-  archived: "Zarchiwizowany",
-};
-
-const statusColors: Record<string, string> = {
+const statusColors: Record<keyof typeof projectStatusLabels, string> = {
   active: "bg-green-900/50 text-green-400 border-green-800",
   on_hold: "bg-yellow-900/50 text-yellow-400 border-yellow-800",
   completed: "bg-blue-900/50 text-blue-400 border-blue-800",
-  archived: "bg-gray-700 text-gray-400 border-gray-600",
+  cancelled: "bg-gray-700 text-gray-400 border-gray-600",
 };
 
 export function Projects() {
@@ -25,9 +20,10 @@ export function Projects() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
-  const params = statusFilter !== "all" ? { status: statusFilter } : undefined;
-  const query = useProjects(params);
-  const projects = query.data;
+  const query = useProjects();
+  const projects = query.data?.filter(
+    (project) => statusFilter === "all" || project.status === statusFilter,
+  );
   const createProject = useCreateProject();
 
   const handleCreate = (e: React.FormEvent) => {
@@ -42,6 +38,7 @@ export function Projects() {
         onSuccess: () => {
           setName("");
           setDescription("");
+          setStatusFilter("all");
           setShowCreate(false);
         },
       },
@@ -61,20 +58,22 @@ export function Projects() {
 
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-6">
-        {["all", "active", "on_hold", "completed"].map((s) => (
-          <button
-            key={s}
-            aria-pressed={statusFilter === s}
-            onClick={() => setStatusFilter(s)}
-            className={`min-h-11 px-3 py-1.5 text-sm rounded-lg transition-colors ${
-              statusFilter === s
-                ? "bg-gray-800 text-white"
-                : "text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            {s === "all" ? "Wszystkie" : statusLabels[s] || s}
-          </button>
-        ))}
+        {(["all", "active", "on_hold", "completed", "cancelled"] as const).map(
+          (s) => (
+            <button
+              key={s}
+              aria-pressed={statusFilter === s}
+              onClick={() => setStatusFilter(s)}
+              className={`min-h-11 px-3 py-1.5 text-sm rounded-lg transition-colors ${
+                statusFilter === s
+                  ? "bg-gray-800 text-white"
+                  : "text-gray-400 hover:text-gray-200"
+              }`}
+            >
+              {s === "all" ? "Wszystkie" : projectStatusLabels[s]}
+            </button>
+          ),
+        )}
       </div>
 
       {/* Create modal */}
@@ -165,11 +164,13 @@ export function Projects() {
                 className="card hover:border-gray-700 transition-colors block"
               >
                 <div className="flex items-start justify-between mb-3">
-                  <h3 className="text-white font-medium">{project.name}</h3>
+                  <h3 className="text-white font-medium [overflow-wrap:anywhere]">
+                    {project.name}
+                  </h3>
                   <span
                     className={`text-xs px-2 py-0.5 rounded-sm border ${statusColors[project.status]}`}
                   >
-                    {statusLabels[project.status]}
+                    {projectStatusLabels[project.status]}
                   </span>
                 </div>
                 {project.description && (
@@ -179,8 +180,7 @@ export function Projects() {
                 )}
                 {project.deadline && (
                   <p className="text-xs text-gray-500">
-                    Termin:{" "}
-                    {new Date(project.deadline).toLocaleDateString("pl-PL")}
+                    Termin: {formatCalendarDate(project.deadline)}
                   </p>
                 )}
               </Link>

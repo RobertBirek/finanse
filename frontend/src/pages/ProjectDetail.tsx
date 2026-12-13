@@ -4,12 +4,22 @@ import { useProject, useTasks, useUpdateTask } from "../api/work";
 import { useTransactions } from "../api/finance";
 import { PageHeader } from "../components/PageHeader";
 import { QueryFeedback } from "../components/QueryFeedback";
+import { projectStatusLabels } from "../lib/projectStatus";
+import { formatCalendarDate } from "../lib/date";
+import { TRANSACTION_TYPES } from "../lib/transactionSearch";
+import type { Task } from "../api/work";
 
-const statusLabels: Record<string, string> = {
+const taskStatusLabels: Record<Task["status"], string> = {
   todo: "Do zrobienia",
   in_progress: "W trakcie",
   done: "Gotowe",
-  blocked: "Zablokowane",
+  cancelled: "Anulowane",
+};
+const priorityLabels: Record<Task["priority"], string> = {
+  low: "Niski",
+  medium: "Średni",
+  high: "Wysoki",
+  urgent: "Pilny",
 };
 const priorityColors: Record<string, string> = {
   low: "text-gray-400",
@@ -22,7 +32,7 @@ export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const query = useProject(id || null);
   const taskQuery = useTasks({ project_id: id });
-  const transactionsQuery = useTransactions({ limit: 10 });
+  const transactionsQuery = useTransactions({ project_id: id, limit: 5 });
   const updateTask = useUpdateTask();
   const project = query.data;
   const tasks = taskQuery.data;
@@ -68,14 +78,14 @@ export function ProjectDetail() {
         <span className="text-sm text-gray-500">
           Status:{" "}
           <span className="text-gray-300">
-            {statusLabels[project.status] || project.status}
+            {projectStatusLabels[project.status]}
           </span>
         </span>
         {project.deadline && (
           <span className="text-sm text-gray-500">
             Termin:{" "}
             <span className="text-gray-300">
-              {new Date(project.deadline).toLocaleDateString("pl-PL")}
+              {formatCalendarDate(project.deadline)}
             </span>
           </span>
         )}
@@ -97,7 +107,7 @@ export function ProjectDetail() {
                 tasks?.map((task) => (
                   <div
                     key={task.id}
-                    className="card flex items-start gap-3 group"
+                    className="card flex flex-wrap items-start gap-3 group"
                   >
                     <select
                       aria-label={`Status zadania: ${task.title}`}
@@ -111,12 +121,15 @@ export function ProjectDetail() {
                       }
                       className="bg-gray-800 border border-gray-700 rounded-sm px-2 py-1 text-xs text-gray-300 focus:outline-hidden focus:border-advisor-500"
                     >
-                      <option value="todo">Do zrobienia</option>
-                      <option value="in_progress">W trakcie</option>
-                      <option value="done">Gotowe</option>
-                      <option value="blocked">Zablokowane</option>
+                      {Object.entries(taskStatusLabels).map(
+                        ([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ),
+                      )}
                     </select>
-                    <div className="flex-1">
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                       <p
                         className={`text-sm ${
                           task.status === "done"
@@ -128,14 +141,14 @@ export function ProjectDetail() {
                       </p>
                       {task.due_date && (
                         <p className="text-xs text-gray-500 mt-1">
-                          {new Date(task.due_date).toLocaleDateString("pl-PL")}
+                          {formatCalendarDate(task.due_date)}
                         </p>
                       )}
                     </div>
                     <span
                       className={`text-xs ${priorityColors[task.priority] || "text-gray-400"}`}
                     >
-                      {task.priority.toUpperCase()}
+                      {priorityLabels[task.priority]}
                     </span>
                   </div>
                 ))
@@ -194,21 +207,23 @@ export function ProjectDetail() {
             >
               {transactions.length > 0 ? (
                 <div className="space-y-2">
-                  {transactions.slice(0, 5).map((tx) => (
+                  {transactions.map((tx) => (
                     <div key={tx.id} className="text-sm">
-                      <p className="text-gray-300">{tx.description}</p>
+                      <p className="text-gray-300 [overflow-wrap:anywhere]">
+                        {tx.effective_description || tx.description}
+                      </p>
                       <p className="text-xs text-gray-500">
-                        {new Date(tx.transaction_date).toLocaleDateString(
-                          "pl-PL",
-                        )}{" "}
-                        — {tx.type}
+                        {formatCalendarDate(tx.transaction_date)} —{" "}
+                        {tx.type === "opening_balance"
+                          ? "Saldo początkowe"
+                          : TRANSACTION_TYPES[tx.type]}
                       </p>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="text-sm text-gray-500">
-                  Brak powiązań wśród ostatnich transakcji.
+                  Brak transakcji powiązanych z projektem.
                 </p>
               )}
             </QueryFeedback>

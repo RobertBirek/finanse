@@ -1,5 +1,7 @@
 """User labels are discoverable without changing source-based categorization."""
 
+import uuid
+
 import pytest
 from sqlalchemy import event
 
@@ -146,3 +148,25 @@ async def test_source_rules_and_actual_replay_ignore_user_labels(db_session):
     assert current.description == original
     assert current.effective_description == "Overlay only"
     assert await check_idempotent(db_session, owner, "category-edit-fixture") is True
+
+
+async def test_project_list_filters_before_limit_and_preserves_ownership(db_session):
+    owner, txn, _, _, _ = await setup(db_session)
+    project = Project(user_id=owner, name="Remont")
+    db_session.add(project)
+    await db_session.commit()
+    async with client_for(db_session, owner) as client:
+        result = await save(
+            client, txn, edit(await context(client, txn), project_id=str(project.id))
+        )
+        assert result.status_code == 200
+        newer, _, _ = await seed(db_session, owner, currency="EUR")
+        await db_session.commit()
+        path = "/api/finance/transactions?limit=1"
+        assert (await client.get(path)).json()[0]["id"] == str(newer.id)
+        filtered = f"{path}&project_id={project.id}"
+        assert (await client.get(filtered)).json()[0]["id"] == str(txn.id)
+        assert (await client.get(filtered + "&offset=1")).json() == []
+        assert (await client.get(path + "&project_id=invalid")).status_code == 422
+    async with client_for(db_session, uuid.uuid4()) as other:
+        assert (await other.get(filtered)).json() == []

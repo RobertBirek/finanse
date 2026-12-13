@@ -219,7 +219,7 @@ export function FinanceLoans() {
             Ładowanie umów…
           </p>
         ) : loans.isError ? (
-          <p role="alert" className="mt-2 text-sm text-amber-200">
+          <p role="alert" className="mt-2 text-sm text-red-300">
             Nie udało się pobrać umów. Nie możemy określić nadchodzących rat.
           </p>
         ) : activeLoanDetails.some((query) => query.isLoading) ? (
@@ -228,7 +228,7 @@ export function FinanceLoans() {
         {!loans.isLoading &&
         !loans.isError &&
         activeLoanDetails.some((query) => query.isError) ? (
-          <p role="alert" className="mt-2 text-sm text-amber-200">
+          <p role="alert" className="mt-2 text-sm text-red-300">
             Nie udało się pobrać części aktywnych harmonogramów. Widoczne
             pozycje mogą być niepełne.
           </p>

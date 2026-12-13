@@ -230,6 +230,7 @@ async def get_transactions(
     limit: int = 50,
     offset: int = 0,
     txn_type: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> list[FinancialTransaction]:
     stmt = (
         select(FinancialTransaction)
@@ -239,6 +240,8 @@ async def get_transactions(
     )
     if txn_type:
         stmt = stmt.where(FinancialTransaction.type == txn_type)
+    if project_id is not None:
+        stmt = stmt.where(FinancialTransaction.project_id == project_id)
 
     stmt = stmt.limit(limit).offset(offset)
     result = await db.execute(stmt)

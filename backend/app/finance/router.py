@@ -242,8 +242,11 @@ async def list_transactions(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     type: Annotated[str | None, Query()] = None,
+    project_id: uuid.UUID | None = None,
 ):
-    return await get_transactions(db, current_user.id, limit=limit, offset=offset, txn_type=type)
+    return await get_transactions(
+        db, current_user.id, limit=limit, offset=offset, txn_type=type, project_id=project_id
+    )
 
 
 @router.get("/transactions/search", response_model=TransactionSearchResponse)
