@@ -1,3 +1,4 @@
+import { getAllPages } from "./pagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../lib/api";
 
@@ -33,12 +34,7 @@ export interface TaskBrief {
 export function useInboxItems(params?: { processed?: boolean }) {
   return useQuery({
     queryKey: ["inbox", "items", params],
-    queryFn: async () => {
-      const { data } = await api.get<InboxItem[]>("/inbox/items", {
-        params: { is_processed: params?.processed },
-      });
-      return data;
-    },
+    queryFn: ({ signal }) => getAllPages<InboxItem>("/inbox/items", { is_processed: params?.processed }, signal),
   });
 }
 

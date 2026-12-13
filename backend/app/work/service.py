@@ -1,12 +1,13 @@
-import os
 import uuid
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime
 from datetime import time as dt_time
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clock import business_timezone as _local_timezone
+from app.clock import business_today as _local_today
+from app.pagination import fetch_page
 from app.work.models import Project, Task, TimeBlock
 from app.work.schemas import (
     ProjectCreate,
@@ -16,21 +17,6 @@ from app.work.schemas import (
     TimeBlockCreate,
     TimeBlockUpdate,
 )
-
-
-def _local_today() -> date:
-    """Keep schedule dates aligned with the user's local calendar day."""
-    return datetime.now(UTC).astimezone().date()
-
-
-def _local_timezone() -> tzinfo:
-    timezone_name = os.environ.get("TZ")
-    if timezone_name:
-        try:
-            return ZoneInfo(timezone_name)
-        except ZoneInfoNotFoundError:
-            pass
-    return datetime.now().astimezone().tzinfo or UTC
 
 
 def _local_day_utc_bounds(local_date: date) -> tuple[datetime, datetime]:
@@ -77,6 +63,7 @@ async def update_project(
     for key, value in update_data.items():
         setattr(project, key, value)
     await db.flush()
+    await db.refresh(project, attribute_names=["updated_at"])
     return project
 
 
@@ -125,6 +112,8 @@ async def get_tasks(
     status: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    *,
+    totals: dict[str, int] | None = None,
 ) -> list[Task]:
     stmt = select(Task).where(Task.user_id == user_id)
     if project_id:
@@ -139,11 +128,8 @@ async def get_tasks(
             stmt = stmt.where(or_(*[Task.status == s for s in statuses]))
     stmt = (
         stmt.order_by(_task_priority().desc(), Task.due_date.asc().nullslast(), Task.id)
-        .limit(limit)
-        .offset(offset)
     )
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
+    return await fetch_page(db, stmt, limit, offset, totals=totals)
 
 
 async def get_overdue_tasks(
@@ -186,6 +172,7 @@ async def update_task(
             continue
         setattr(task, key, value)
     await db.flush()
+    await db.refresh(task, attribute_names=["updated_at"])
     return task
 
 
@@ -217,15 +204,16 @@ async def get_time_blocks(
     end_time: datetime | None = None,
     limit: int = 100,
     offset: int = 0,
+    *,
+    totals: dict[str, int] | None = None,
 ) -> list[TimeBlock]:
     stmt = select(TimeBlock).where(TimeBlock.user_id == user_id)
     if start_time:
-        stmt = stmt.where(TimeBlock.end_time >= start_time)
+        stmt = stmt.where(TimeBlock.end_time > start_time)
     if end_time:
-        stmt = stmt.where(TimeBlock.start_time <= end_time)
-    stmt = stmt.order_by(TimeBlock.start_time).limit(limit).offset(offset)
-    result = await db.execute(stmt)
-    return list(result.scalars().all())
+        stmt = stmt.where(TimeBlock.start_time < end_time)
+    stmt = stmt.order_by(TimeBlock.start_time, TimeBlock.id)
+    return await fetch_page(db, stmt, limit, offset, totals=totals)
 
 
 async def get_time_block(
@@ -257,6 +245,7 @@ async def update_time_block(
     for key, value in update_data.items():
         setattr(block, key, value)
     await db.flush()
+    await db.refresh(block, attribute_names=["updated_at"])
     return block
 
 
@@ -280,7 +269,7 @@ async def get_today_schedule(db: AsyncSession, user_id: uuid.UUID) -> dict:
             TimeBlock.end_time > start_of_day,
             TimeBlock.start_time < end_of_day,
         )
-        .order_by(TimeBlock.start_time)
+        .order_by(TimeBlock.start_time, TimeBlock.id)
     )
     result = await db.execute(stmt)
     blocks = list(result.scalars().all())

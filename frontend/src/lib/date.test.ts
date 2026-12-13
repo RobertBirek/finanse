@@ -38,20 +38,19 @@ describe("local date boundaries", () => {
     expect(formatCalendarDate("2026-10-20")).toBe("20.10.2026");
     expect(localDateIso(new Date(2026, 9, 20, 0, 30))).toBe("2026-10-20");
   });
-  it("ends each range at the last millisecond of the local calendar day", () => {
+  it("ends each range at the next local midnight", () => {
     for (const date of [new Date(2026, 2, 29), new Date(2026, 9, 25)]) {
       const range = localDayRange(date);
       expect(new Date(range.start_time).getHours()).toBe(0);
       const end = new Date(range.end_time);
-      expect(end.getHours()).toBe(23);
-      expect(end.getMilliseconds()).toBe(999);
-      expect(localDateIso(end)).toBe(localDateIso(date));
+      expect(end.getHours()).toBe(0);
+      expect(end.getMilliseconds()).toBe(0);
       const expectedNext = new Date(
         date.getFullYear(),
         date.getMonth(),
         date.getDate() + 1,
       );
-      expect(new Date(range.end_time).getTime() + 1).toBe(
+      expect(new Date(range.end_time).getTime()).toBe(
         expectedNext.getTime(),
       );
     }

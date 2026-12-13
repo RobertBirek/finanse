@@ -1,12 +1,14 @@
 """Unified tool registry for Advisor. Each tool has an OpenAI function schema + executor."""
 
 from collections.abc import Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clock import business_now
 
 # Type for async executor functions: takes db + user_id + kwargs, returns serializable dict
 ToolExecutor = Callable[..., Coroutine[Any, Any, dict[str, Any]]]
@@ -14,7 +16,7 @@ ToolExecutor = Callable[..., Coroutine[Any, Any, dict[str, Any]]]
 
 def _local_now() -> datetime:
     """Return a naive wall-clock time for legacy local calendar inputs."""
-    return datetime.now(UTC).astimezone().replace(tzinfo=None)
+    return business_now().replace(tzinfo=None)
 
 
 class Tool:
@@ -153,8 +155,12 @@ async def _execute_get_tasks(db: AsyncSession, user_id: str, **kwargs: Any) -> d
         import uuid as _uuid2
 
         project_id = _uuid2.UUID(project_id)
-    tasks = await get_tasks(db, _uuid.UUID(user_id), status=status, project_id=project_id)
+    page_size = 100
+    tasks = await get_tasks(
+        db, _uuid.UUID(user_id), status=status, project_id=project_id, limit=page_size + 1
+    )
     return {
+        "has_more": len(tasks) > page_size,
         "tasks": [
             {
                 "id": str(t.id),
@@ -163,7 +169,7 @@ async def _execute_get_tasks(db: AsyncSession, user_id: str, **kwargs: Any) -> d
                 "priority": t.priority,
                 "due_date": str(t.due_date) if t.due_date else None,
             }
-            for t in tasks
+            for t in tasks[:page_size]
         ]
     }
 

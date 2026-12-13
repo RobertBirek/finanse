@@ -38,7 +38,7 @@ export function Today() {
     .filter(
       (b) =>
         new Date(b.end_time) > new Date(range.start_time) &&
-        new Date(b.start_time) <= new Date(range.end_time),
+        new Date(b.start_time) < new Date(range.end_time),
     )
     .sort(
       (a, b) =>

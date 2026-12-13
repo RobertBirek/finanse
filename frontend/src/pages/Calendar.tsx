@@ -126,7 +126,7 @@ export function Calendar() {
       const matching = blocks.filter(
         (block) =>
           new Date(block.end_time) > new Date(bounds.start_time) &&
-          new Date(block.start_time) <= new Date(bounds.end_time),
+          new Date(block.start_time) < new Date(bounds.end_time),
       );
       map.set(formatDate(day), matching);
     }
