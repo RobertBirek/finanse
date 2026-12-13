@@ -81,7 +81,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 6
       matrix:
         group: [ordinary-1, ordinary-2, ordinary-3, ordinary-4, ordinary-5, ordinary-6, legacy, proxy]
     services:

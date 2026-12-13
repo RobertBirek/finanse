@@ -95,7 +95,7 @@ def assert_backend_workflow(workflow: dict[str, Any]) -> None:
         assert urlsplit(static["env"][key]).port == 9
     strategy = tests["strategy"]
     assert strategy["fail-fast"] is False
-    assert 1 <= strategy["max-parallel"] <= 3
+    assert strategy["max-parallel"] == 6
     groups = strategy["matrix"]["group"]
     assert len(groups) == len(GROUPS) and set(groups) == set(GROUPS)
     steps = tests["steps"]
