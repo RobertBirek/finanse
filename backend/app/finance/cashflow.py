@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.finance.budgets import get_budget_status
+from app.finance.cashflow_projection import project_cashflow
 from app.finance.categorization_context import digest
 from app.finance.dates import _add_month, _local_today, _payday_bounds
 from app.finance.models import (
@@ -28,7 +29,6 @@ from app.finance.models import (
 from app.finance.queries import get_account
 from app.finance.schemas import (
     CashflowBudgetSummary,
-    CashflowDay,
     CashflowForecastResponse,
     CashflowSuggestion,
     FinanceSettingsUpdate,
@@ -660,61 +660,15 @@ async def get_cashflow_forecast(
                 )
             )
     opening_balance = await _budget_balance(db, user_id)
-    balance = opening_balance
-    days = []
-    for day, change in day_changes.items():
-        balance += change
-        days.append(CashflowDay(date=day, projected_balance_pln=balance))
-    before_payday = [day for day in days if day.date < next_payday]
-    covered_until_payday = horizon_end >= next_payday - timedelta(days=1)
-    omitted_expenses = [
-        suggestion
-        for suggestion in suggestions
-        if suggestion.type == "expense"
-        and suggestion.exclusion_reasons
-        and suggestion.status != "matched_actual"
-    ]
-    omitted_before_payday = any(
-        expense.due_date is None or expense.due_date < next_payday for expense in omitted_expenses
-    )
-    projected_before_payday = (
-        before_payday[-1].projected_balance_pln if covered_until_payday else None
-    )
-    daily_limit = None
-    if covered_until_payday and not omitted_before_payday:
-        tightest_daily_limit = min(
-            day.projected_balance_pln // elapsed for elapsed, day in enumerate(before_payday, 1)
-        )
-        daily_limit = max(0, tightest_daily_limit) if opening_balance >= 0 else 0
-    lowest_before_payday = min(
-        [CashflowDay(date=today, projected_balance_pln=opening_balance), *before_payday],
-        key=lambda day: day.projected_balance_pln,
-    )
-    exclusion_reasons = sorted(
-        {reason for expense in omitted_expenses for reason in expense.exclusion_reasons}
-    )
     budget_status = await get_budget_status(db, user_id, today.month, today.year)
     budgets = CashflowBudgetSummary(
         total_budget_pln=budget_status.total_budget_pln,
         total_spent_pln=budget_status.total_spent_pln,
         remaining_pln=budget_status.remaining_pln,
     )
-    return CashflowForecastResponse(
-        last_payday=last_payday,
-        next_payday=next_payday,
-        opening_balance_pln=opening_balance,
-        projected_balance_before_next_payday_pln=projected_before_payday,
-        safe_daily_limit_pln=daily_limit,
-        lowest_balance_pln=min([opening_balance, *(day.projected_balance_pln for day in days)]),
-        lowest_balance_before_payday=lowest_before_payday,
-        days=days,
-        suggestions=sorted(
-            suggestions, key=lambda suggestion: (suggestion.due_date or date.max, suggestion.name)
-        ),
-        budgets=budgets,
-        has_excluded_obligations=bool(exclusion_reasons),
-        has_excluded_obligations_before_payday=omitted_before_payday,
-        excluded_obligation_reasons=exclusion_reasons,
+    return project_cashflow(
+        today=today, last_payday=last_payday, next_payday=next_payday, horizon_end=horizon_end,
+        opening_balance=opening_balance, day_changes=day_changes, suggestions=suggestions, budgets=budgets,
     )
 
 

@@ -1,23 +1,22 @@
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.database import get_db
+from app.finance.accounts_router import router as accounts_router
 from app.finance.allegro_pay_router import router as allegro_pay_router
 from app.finance.annotation_reads import attach_annotations
 from app.finance.annotation_router import router as annotation_router
 from app.finance.annotations import AnnotationError
-from app.finance.balance_reconciliation import reconcile_balance
 from app.finance.bills_router import router as bills_router
+from app.finance.budgets_router import router as budgets_router
 from app.finance.cashflow import ScheduleConfirmationConflict
 from app.finance.cashflow_scenario import (
     CashflowScenarioResult,
@@ -25,6 +24,7 @@ from app.finance.cashflow_scenario import (
     installment_payments,
     simulate_payments,
 )
+from app.finance.categories_router import router as categories_router
 from app.finance.categorization_context import digest
 from app.finance.categorization_router import router as categorization_router
 from app.finance.conditional_recurring_obligations import (
@@ -54,21 +54,14 @@ from app.finance.loan_router import router as loan_router
 from app.finance.manual_fx import transaction_fx_quote, valued_transaction
 from app.finance.manual_refunds import create_manual_expense_refund
 from app.finance.models import (
-    BalanceReconciliationRecord,
     FinanceCommandReceipt,
     FinancialTransaction,
-    Posting,
 )
-from app.finance.monthly_comparison import MonthlyComparison, monthly_comparison
 from app.finance.nbp_rates import NbpRateProvider
-from app.finance.opening_balance_schemas import OpeningBalanceUpdate, OpeningBalanceView
-from app.finance.opening_balances import update_opening_balance
 from app.finance.person_router import router as person_router
 from app.finance.proposals_router import router as proposals_router
-from app.finance.queries import attach_transaction_history_metadata
 from app.finance.receipt_read_router import router as receipt_read_router
 from app.finance.receipt_router import router as receipt_router
-from app.finance.reconciliation_history import reconciliation_history, save_reconciliation
 from app.finance.recurring_resolution import (
     ResolutionCandidate,
     ResolutionInput,
@@ -79,23 +72,10 @@ from app.finance.recurring_resolution import (
     resolve_occurrence,
 )
 from app.finance.review_queue import FinanceReviewQueue, finance_review_queue
-from app.finance.rule_origin_reads import attach_assignment_origins
 from app.finance.rule_router import router as rule_router
 from app.finance.schemas import (
-    AccountCreate,
-    AccountResponse,
-    AccountUpdate,
-    BalanceReconciliationInput,
-    BalanceReconciliationResponse,
-    BudgetStatusResponse,
     CashflowForecastResponse,
-    CategoryBudgetCreate,
-    CategoryBudgetResponse,
-    CategoryBudgetUpdate,
-    CategoryCreate,
-    CategoryResponse,
     CategorySummaryResponse,
-    CategoryUpdate,
     ConditionalRecurringObligationCreate,
     ConditionalRecurringObligationFromImportCreate,
     ConditionalRecurringObligationResponse,
@@ -115,7 +95,6 @@ from app.finance.schemas import (
     TransactionDatesUpdate,
     TransactionEditorResponse,
     TransactionEditorUpdate,
-    TransactionHistoryItem,
     TransactionResponse,
     TransactionSearch,
     TransactionSearchResponse,
@@ -123,23 +102,12 @@ from app.finance.schemas import (
 )
 from app.finance.service import (
     confirm_scheduled_item,
-    create_account,
-    create_budget,
-    create_category,
     create_exchange_transaction,
     create_scheduled_item,
     create_transaction,
-    delete_account,
-    delete_budget,
-    delete_category,
     delete_scheduled_item,
     delete_transaction,
-    get_account,
-    get_accounts,
-    get_budget_status,
-    get_budgets,
     get_cashflow_forecast,
-    get_categories,
     get_category_summary,
     get_financial_summary,
     get_or_create_finance_settings,
@@ -147,9 +115,6 @@ from app.finance.service import (
     get_transaction,
     get_transactions,
     search_transactions,
-    update_account,
-    update_budget,
-    update_category,
     update_finance_settings,
     update_scheduled_item,
     update_transaction,
@@ -172,254 +137,9 @@ router.include_router(rule_router)
 router.include_router(proposals_router)
 router.include_router(receipt_router)
 router.include_router(receipt_read_router)
-
-
-@router.get("/credit-cards")
-async def list_credit_cards(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    from app.finance.credit_cards import list_summaries
-
-    return await list_summaries(db, current_user.id)
-
-
-@router.post("/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
-async def create_account_endpoint(
-    data: AccountCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        return await create_account(db, current_user.id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-
-
-@router.get("/accounts", response_model=list[AccountResponse])
-async def list_accounts(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    return await get_accounts(db, current_user.id)
-
-
-@router.get("/accounts/{account_id}", response_model=AccountResponse)
-async def get_account_endpoint(
-    account_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    account = await get_account(db, current_user.id, account_id)
-    if account is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
-    return account
-
-
-@router.post(
-    "/accounts/{account_id}/balance-reconciliation", response_model=BalanceReconciliationResponse
-)
-async def reconcile_balance_endpoint(
-    account_id: uuid.UUID,
-    data: BalanceReconciliationInput,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> BalanceReconciliationResponse:
-    amount = int(data.statement_minor)
-    if not -(2**63) <= amount < 2**63:
-        raise HTTPException(status_code=422, detail="Saldo poza obsługiwanym zakresem")
-    result = await reconcile_balance(db, current_user.id, account_id, data.day, amount)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return result
-
-
-class SavedBalanceReconciliation(BaseModel):
-    id: uuid.UUID
-    day: date
-    currency: str
-    ledger_minor: str
-    statement_minor: str
-    difference_minor: str
-    created_at: datetime
-    stale: bool
-
-
-def _saved_reconciliation(record: BalanceReconciliationRecord, stale: bool) -> SavedBalanceReconciliation:
-    return SavedBalanceReconciliation(
-        id=record.id, day=record.day, currency=record.currency,
-        ledger_minor=str(record.ledger_minor), statement_minor=str(record.statement_minor),
-        difference_minor=str(record.statement_minor - record.ledger_minor),
-        created_at=record.created_at, stale=stale,
-    )
-
-
-@router.post(
-    "/accounts/{account_id}/balance-reconciliation/history",
-    response_model=SavedBalanceReconciliation,
-    status_code=status.HTTP_201_CREATED,
-)
-async def save_balance_reconciliation_endpoint(
-    account_id: uuid.UUID,
-    data: BalanceReconciliationInput,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> SavedBalanceReconciliation:
-    amount = int(data.statement_minor)
-    if not -(2**63) <= amount < 2**63:
-        raise HTTPException(status_code=422, detail="Saldo poza obsługiwanym zakresem")
-    record = await save_reconciliation(db, current_user.id, account_id, data.day, amount)
-    if record is None:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return _saved_reconciliation(record, stale=False)
-
-
-@router.get(
-    "/accounts/{account_id}/balance-reconciliation/history",
-    response_model=list[SavedBalanceReconciliation],
-)
-async def balance_reconciliation_history_endpoint(
-    account_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[SavedBalanceReconciliation]:
-    records = await reconciliation_history(db, current_user.id, account_id)
-    if records is None:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return [_saved_reconciliation(record, stale) for record, stale in records]
-
-
-@router.put("/accounts/{account_id}/opening-balance", response_model=OpeningBalanceView)
-async def update_account_opening_balance_endpoint(
-    account_id: uuid.UUID,
-    data: OpeningBalanceUpdate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    idempotency_key: Annotated[str, Header(min_length=1, max_length=255)],
-) -> OpeningBalanceView:
-    try:
-        return await update_opening_balance(db, current_user.id, account_id, data, idempotency_key)
-    except LookupError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except ValueError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
-@router.patch("/accounts/{account_id}", response_model=AccountResponse)
-async def update_account_endpoint(
-    account_id: uuid.UUID,
-    data: AccountUpdate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        account = await update_account(db, current_user.id, account_id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    if account is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
-    await db.refresh(account)
-    return account
-
-
-@router.delete("/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_account_endpoint(
-    account_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> Response:
-    try:
-        deleted = await delete_account(db, current_user.id, account_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get("/accounts/{account_id}/transactions")
-async def get_account_transactions(
-    account_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-):
-    account = await get_account(db, current_user.id, account_id)
-    if account is None:
-        return JSONResponse(content={"detail": "Account not found"}, status_code=404)
-
-    result = await db.execute(
-        select(FinancialTransaction)
-        .options(selectinload(FinancialTransaction.postings))
-        .join(Posting, Posting.transaction_id == FinancialTransaction.id)
-        .where(
-            FinancialTransaction.user_id == current_user.id,
-            Posting.account_id == account_id,
-        )
-        .order_by(FinancialTransaction.date.desc(), FinancialTransaction.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    txns = await attach_assignment_origins(
-        db, current_user.id, list(result.unique().scalars().all())
-    )
-    await attach_annotations(db, current_user.id, txns)
-    await attach_transaction_history_metadata(db, current_user.id, txns)
-
-    return [TransactionHistoryItem.model_validate(t) for t in txns]
-
-
-@router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)
-async def create_category_endpoint(
-    data: CategoryCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        return await create_category(db, current_user.id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-
-
-@router.get("/categories", response_model=list[CategoryResponse])
-async def list_categories(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    return await get_categories(db, current_user.id)
-
-
-@router.patch("/categories/{category_id}", response_model=CategoryResponse)
-async def update_category_endpoint(
-    category_id: uuid.UUID,
-    data: CategoryUpdate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        category = await update_category(db, current_user.id, category_id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-    if category is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
-    await db.refresh(category)
-    return category
-
-
-@router.delete("/categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_category_endpoint(
-    category_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> Response:
-    try:
-        deleted = await delete_category(db, current_user.id, category_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+router.include_router(accounts_router)
+router.include_router(categories_router)
+router.include_router(budgets_router)
 
 
 ManualTransactionKey = Annotated[str | None, Header(min_length=1, max_length=255)]
@@ -1071,84 +791,3 @@ async def cashflow_scenario(
         return simulate_payments(forecast, payments=payments)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-
-
-@router.get("/budgets", response_model=list[CategoryBudgetResponse])
-async def list_budgets(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    effective_month: date | None = None,
-):
-    try:
-        return await get_budgets(db, current_user.id, effective_month)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-
-
-@router.post("/budgets", response_model=CategoryBudgetResponse, status_code=status.HTTP_201_CREATED)
-async def create_budget_endpoint(
-    data: CategoryBudgetCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        return await create_budget(db, current_user.id, data)
-    except IntegrityError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Budget for this category already exists",
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-
-
-@router.patch("/budgets/{budget_id}", response_model=CategoryBudgetResponse)
-async def update_budget_endpoint(
-    budget_id: uuid.UUID,
-    data: CategoryBudgetUpdate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-):
-    try:
-        budget = await update_budget(db, current_user.id, budget_id, data)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    if budget is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found")
-    return budget
-
-
-@router.delete("/budgets/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_budget_endpoint(
-    budget_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    effective_month: date | None = None,
-) -> Response:
-    try:
-        deleted = await delete_budget(db, current_user.id, budget_id, effective_month)
-    except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get("/budget-status", response_model=BudgetStatusResponse)
-async def get_budget_status_endpoint(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    month: Annotated[int | None, Query(ge=1, le=12)] = None,
-    year: Annotated[int | None, Query(ge=2000, le=2100)] = None,
-):
-    return await get_budget_status(db, current_user.id, month=month, year=year)
-
-
-@router.get("/reports/monthly-comparison", response_model=MonthlyComparison)
-async def monthly_comparison_endpoint(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    month: Annotated[int, Query(ge=1, le=12)],
-    year: Annotated[int, Query(ge=2000, le=2100)],
-) -> MonthlyComparison:
-    return await monthly_comparison(db, current_user.id, month, year)
