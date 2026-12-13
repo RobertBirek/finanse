@@ -59,6 +59,15 @@ RECOVERED_INGRESS_TRANSITIONS = {
         "13b80f0a828b594f9355051fa1c755cadacbe8f296dbc9fbea6bc694e2312ff6",
     ),
 }
+EXACT_TOOLING_TRANSITIONS = {
+    **RECOVERED_INGRESS_TRANSITIONS,
+    # PR #62. Eligibility only, still requires a separately approved scope proof.
+    "ops/restore_runtime_pointer.py": (
+        "100644", "16d4bb8bcd360db5b1a4ed5d0ba9b6b672988c2c", "100644",
+        "9017ed0dd8ccdd158ce8fa01470f9bed7c48f821",
+        "84183a081f8e7bf5609a3b36544a9ac02b97ce763bca1b6bfdbb5ab3f60f1ee1",
+    ),
+}
 TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     ".opencode/command/deploy.md",
     ".opencode/agent/personal-advisor.md",
@@ -76,7 +85,7 @@ TOOLING_PATHS = CHECKER_SOURCE_PATHS | {
     "ops/live-production/nginx.conf",
     "ops/live-production/vite-supervisor.cjs",
     "ops/live-production/worker.py",
-    *RECOVERED_INGRESS_TRANSITIONS,
+    *EXACT_TOOLING_TRANSITIONS,
 }
 DIGEST = re.compile(r"[0-9a-f]{64}")
 APP_GATES = (
@@ -277,11 +286,11 @@ def valid_tooling_change(value: object) -> bool:
         or value.path not in TOOLING_PATHS
     ):
         return False
-    if value.path in RECOVERED_INGRESS_TRANSITIONS:
+    if value.path in EXACT_TOOLING_TRANSITIONS:
         return (
             value.before_mode, value.before_blob, value.after_mode,
             value.after_blob, value.after_sha256,
-        ) == RECOVERED_INGRESS_TRANSITIONS[value.path]
+        ) == EXACT_TOOLING_TRANSITIONS[value.path]
     if value.path == NODE_CI_PATH:
         return (
             value.before_mode == value.after_mode == "100644"

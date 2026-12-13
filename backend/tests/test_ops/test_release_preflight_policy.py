@@ -197,9 +197,10 @@ def test_malformed_facts_cannot_classify_as_no_rollout(
     "ops/one-command/acceptance.compose.yaml",
     "ops/one-command/build-and-test.sh",
     "ops/prepare_release.py",
+    "ops/restore_runtime_pointer.py",
 ])
-def test_recovered_ingress_tooling_only_accepts_exact_reviewed_bytes(policy: Any, path: str) -> None:
-    before_mode, before_blob, after_mode, after_blob, digest = policy.RECOVERED_INGRESS_TRANSITIONS[path]
+def test_pinned_tooling_only_accepts_exact_reviewed_bytes(policy: Any, path: str) -> None:
+    before_mode, before_blob, after_mode, after_blob, digest = policy.EXACT_TOOLING_TRANSITIONS[path]
     change = policy.SourceChange("frontend", path, before_mode, before_blob, after_mode, after_blob, digest)
     assert policy.valid_tooling_change(change)
     for key, value in (("before_mode", "100000"), ("before_blob", "a" * 40),
@@ -208,13 +209,13 @@ def test_recovered_ingress_tooling_only_accepts_exact_reviewed_bytes(policy: Any
         assert not policy.valid_tooling_change(replace(change, **{key: value}))
 
 
-def test_exact_recovered_ingress_scope_still_requires_full_bound_proof(policy: Any, facts: Any) -> None:
-    paths = tuple(policy.RECOVERED_INGRESS_TRANSITIONS)
+def test_exact_tooling_scope_still_requires_full_bound_proof(policy: Any, facts: Any) -> None:
+    paths = tuple(policy.EXACT_TOOLING_TRANSITIONS)
     changed = {"backend": (), "worker": (), "frontend": paths + ("frontend/nginx.conf",)}
     checker = "e" * 64
     scope = policy.VerifiedToolingScope(
         proof_sha256="f" * 64,
-        changes=tuple(policy.SourceChange("frontend", path, *policy.RECOVERED_INGRESS_TRANSITIONS[path])
+        changes=tuple(policy.SourceChange("frontend", path, *policy.EXACT_TOOLING_TRANSITIONS[path])
                       for path in paths),
         candidate=facts.candidate,
         service_revisions=tuple(sorted(facts.service_revisions.items())),
