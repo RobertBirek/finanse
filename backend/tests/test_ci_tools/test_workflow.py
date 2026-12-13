@@ -157,6 +157,7 @@ def test_inventory_rejects_unsafe_namespace_or_credentials(
         "matrix_missing",
         "matrix_duplicate",
         "matrix_cancel",
+        "matrix_parallel",
         "host_port",
         "wrong_role",
         "missing_optin",
@@ -188,6 +189,8 @@ def test_workflow_contract_rejects_unsafe_configuration(
         tests["strategy"]["matrix"]["group"].pop()
     elif mutation == "matrix_duplicate":
         tests["strategy"]["matrix"]["group"].append("legacy")
+    elif mutation == "matrix_parallel":
+        tests["strategy"]["max-parallel"] = 7
     elif mutation == "matrix_cancel":
         tests["strategy"]["fail-fast"] = True
     elif mutation == "host_port":
