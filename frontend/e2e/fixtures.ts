@@ -161,6 +161,7 @@ export async function fixtures(
       };
     else if (url.pathname === "/api/finance/categorization/proposals")
       body = { items: [], next_cursor: null, page_size: 20 };
+    else if (url.pathname === "/api/finance/imports/recipient-hints") body = [];
     else if (url.pathname === "/api/finance/imports/auto-post-settings")
       body = {
         enabled: false,
