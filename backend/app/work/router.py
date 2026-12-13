@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -108,6 +108,7 @@ async def create_task_endpoint(
 
 @router.get("/tasks", response_model=list[TaskResponse])
 async def list_tasks(
+    response: Response,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     project_id: Annotated[uuid.UUID | None, Query()] = None,
@@ -115,9 +116,12 @@ async def list_tasks(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await get_tasks(
-        db, current_user.id, project_id=project_id, status=status, limit=limit, offset=offset
+    totals: dict[str, int] = {}
+    items = await get_tasks(
+        db, current_user.id, project_id=project_id, status=status, limit=limit, offset=offset, totals=totals
     )
+    response.headers["X-Total-Count"] = str(totals.get("total", len(items)))
+    return items
 
 
 @router.get("/tasks/{task_id}", response_model=TaskResponse)
@@ -173,6 +177,7 @@ async def create_time_block_endpoint(
 
 @router.get("/time-blocks", response_model=list[TimeBlockResponse])
 async def list_time_blocks(
+    response: Response,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     start_time: Annotated[datetime | None, Query()] = None,
@@ -180,9 +185,12 @@ async def list_time_blocks(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await get_time_blocks(
-        db, current_user.id, start_time=start_time, end_time=end_time, limit=limit, offset=offset
+    totals: dict[str, int] = {}
+    items = await get_time_blocks(
+        db, current_user.id, start_time=start_time, end_time=end_time, limit=limit, offset=offset, totals=totals
     )
+    response.headers["X-Total-Count"] = str(totals.get("total", len(items)))
+    return items
 
 
 @router.get("/time-blocks/{block_id}", response_model=TimeBlockResponse)

@@ -1,15 +1,12 @@
-"""Calendar helpers shared by finance use cases; clock semantics are unchanged."""
+"""Calendar helpers shared by finance use cases."""
 
-from datetime import UTC, date, datetime
+from datetime import date
 
-
-def _local_today() -> date:
-    """Keep transaction dates aligned with the user's local calendar day."""
-    return datetime.now(UTC).astimezone().date()
+from app.clock import business_today as _local_today
 
 
 def _month_bounds(month: int | None, year: int | None) -> tuple[int, int, date, date]:
-    now = datetime.now(UTC)
+    now = _local_today()
     selected_month = now.month if month is None else month
     selected_year = now.year if year is None else year
     month_start = date(selected_year, selected_month, 1)

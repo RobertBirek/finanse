@@ -1,3 +1,4 @@
+import { getAllPages } from "./pagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../lib/api";
 
@@ -84,10 +85,7 @@ export function useTasks(params?: {
 }) {
   return useQuery({
     queryKey: ["work", "tasks", params],
-    queryFn: async () => {
-      const { data } = await api.get<Task[]>("/work/tasks", { params });
-      return data;
-    },
+    queryFn: ({ signal }) => getAllPages<Task>("/work/tasks", params, signal),
   });
 }
 
@@ -155,10 +153,7 @@ export function useTimeBlocks(params?: {
 }) {
   return useQuery({
     queryKey: ["work", "time_blocks", params],
-    queryFn: async () => {
-      const { data } = await api.get<TimeBlock[]>("/work/time-blocks", { params });
-      return data;
-    },
+    queryFn: ({ signal }) => getAllPages<TimeBlock>("/work/time-blocks", params, signal),
   });
 }
 
