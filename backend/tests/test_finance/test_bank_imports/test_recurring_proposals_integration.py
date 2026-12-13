@@ -890,3 +890,55 @@ async def test_recurring_suggestion_rejects_history_with_a_different_canonical_r
     assert response.reason == "historical_identity_uncertain"
     assert response.proposal is None
     assert await _counts(db_session) == before
+
+
+async def test_statement_monitor_is_owner_scoped_and_respects_series_decision(
+    db_session: AsyncSession, owner, other_owner
+) -> None:
+    from app.finance.imports.subscription_review import subscription_reviews
+
+    _, account_id, _ = await _recurring_case(
+        db_session,
+        owner.id,
+        history_observations=tuple((date(2026, m, 5), f"month-{m}") for m in (1, 2, 3)),
+        current_booking_date=date(2026, 4, 5),
+    )
+    today = date(2026, 4, 12)
+    category = await db_session.scalar(
+        select(Posting.category_id).where(Posting.category_id.is_not(None))
+    )
+    assert category is not None
+
+    def schedule() -> ScheduledFinanceItem:
+        return ScheduledFinanceItem(
+            user_id=owner.id,
+            account_id=account_id,
+            name="Synthetic streaming subscription",
+            category_id=category,
+            currency="PLN",
+            type="expense",
+            cadence="monthly",
+            due_day=5,
+            amount_method="fixed",
+            fixed_amount_pln=4900,
+            is_active=True,
+        )
+
+    db_session.add(schedule())
+    await db_session.flush()
+    before = await _counts(db_session)
+    (signal,) = await subscription_reviews(db_session, owner.id, today)
+    assert signal.schedule == "Synthetic streaming subscription"
+    assert signal.status == "not_seen" and signal.account_id == account_id
+    assert len(signal.charges) == 3 and all(c.statement for c in signal.charges)
+    assert not await subscription_reviews(db_session, other_owner.id, today)
+    assert await _counts(db_session) == before
+    db_session.add(schedule())
+    await db_session.flush()
+    (ambiguous,) = await subscription_reviews(db_session, owner.id, today)
+    assert ambiguous.multiple_schedules and ambiguous.schedule is None
+    (item,) = (await discover_recurring_expenses(db_session, owner.id, 0, 10)).items
+    await decide_series(
+        db_session, owner.id, item.import_evidence_id, SeriesDecision(action="manual")
+    )
+    assert not await subscription_reviews(db_session, owner.id, today)
