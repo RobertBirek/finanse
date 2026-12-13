@@ -20,11 +20,16 @@ from app.finance.imports.models import (
     ImportRow,
     ImportSource,
 )
-from app.finance.imports.recurring_detection import NewScheduleProposal, _merchant_key
+from app.finance.imports.recurring_detection import NewScheduleProposal
 from app.finance.imports.recurring_proposals import (
     RecurringProposalResponse,
     _normalized_description_expression,
     propose_recurring_expense,
+)
+from app.finance.imports.subscription_review import (
+    SubscriptionReview,
+    series_key,
+    subscription_reviews,
 )
 from app.finance.models import (
     Account,
@@ -47,6 +52,7 @@ class DiscoveredExpense(BaseModel):
 
 
 class DiscoveredExpensePage(BaseModel):
+    subscriptions: list[SubscriptionReview]
     items: list[DiscoveredExpense]
     next_offset: int | None
 
@@ -174,7 +180,9 @@ async def discover_recurring_expenses(
             )
     # Advance over examined series, including those rejected by the full detector.
     return DiscoveredExpensePage(
-        items=items, next_offset=offset + limit if len(candidates) > limit else None
+        subscriptions=await subscription_reviews(db, owner) if offset == 0 else [],
+        items=items,
+        next_offset=offset + limit if len(candidates) > limit else None,
     )
 
 
@@ -186,8 +194,7 @@ class SeriesDecision(BaseModel):
 
 
 def _key(account_id: uuid.UUID, proposal: NewScheduleProposal) -> str:
-    merchant = _merchant_key(proposal.merchant)
-    return hashlib.sha256(f"{account_id}:{proposal.currency}:{merchant}".encode()).hexdigest()
+    return series_key(account_id, proposal.currency, proposal.merchant)
 
 
 async def _receipt(

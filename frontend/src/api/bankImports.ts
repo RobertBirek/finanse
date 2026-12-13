@@ -608,7 +608,20 @@ export function useImportRows(
       ),
   });
 }
+export interface SubscriptionReview {
+  account_id: string;
+  merchant: string;
+  currency: string;
+  possible_billing_currency: string | null;
+  charges: Array<{ day: string; amount: number; statement: boolean }>;
+  expected: string;
+  status: "expected" | "not_seen" | "ambiguous";
+  schedule: string | null;
+  multiple_schedules: boolean;
+}
+
 interface DiscoveredExpensePage {
+  subscriptions: SubscriptionReview[];
   items: Array<{
     account_id: string;
     batch_id: string;

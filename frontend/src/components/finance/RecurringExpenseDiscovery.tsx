@@ -9,6 +9,7 @@ import {
   type Account,
   type Category,
 } from "../../api/finance";
+import { SubscriptionSignals } from "./SubscriptionSignals";
 import { RecurringExpenseProposal } from "./imports/RecurringExpenseProposal";
 import { sourceMoney } from "./imports/importPresentation";
 
@@ -42,6 +43,7 @@ function DiscoveredExpenses({ accounts, categories }: Props) {
   const schedules = useScheduledFinanceItems();
   const decision = useSeriesDecision();
   const [selected, setSelected] = useState<string | null>(null);
+  const subscriptions = query.data?.pages[0]?.subscriptions ?? [];
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
@@ -65,7 +67,8 @@ function DiscoveredExpenses({ accounts, categories }: Props) {
           </button>
         </p>
       )}
-      {query.isSuccess && items.length === 0 && (
+      <SubscriptionSignals items={subscriptions} accounts={accounts} />
+      {query.isSuccess && items.length === 0 && !subscriptions.length && (
         <p>
           {query.hasNextPage
             ? "W tej części historii nie znaleziono propozycji."
