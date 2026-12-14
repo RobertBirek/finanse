@@ -19,6 +19,7 @@ import { formatCalendarDate } from "../lib/date";
 import {
   forecastExclusionLabel,
   hasPaydayExclusions,
+  loanForecastNotice,
 } from "../lib/cashflowForecast";
 import { TRANSACTION_TYPES } from "../lib/transactionSearch";
 import { MonthPicker } from "../components/finance/MonthPicker";
@@ -423,6 +424,7 @@ function ForecastPreview({
           {formatCalendarDate(lowest.date)}
         </p>
       ) : null}
+      <p className="mt-3 text-sm">{loanForecastNotice}</p>
       <div className="finance-runway-footer">
         <div>
           <small>

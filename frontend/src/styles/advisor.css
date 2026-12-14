@@ -10,6 +10,7 @@
   --ui-blue-soft: #edf2ff;
   --ui-green: #13755b;
   --ui-red: #b42332;
+  --ui-warning: #854700;
 }
 :root[data-theme="dark"] {
   --ui-canvas: #111820;
@@ -22,6 +23,7 @@
   --ui-blue-soft: #273c61;
   --ui-green: #83d1b2;
   --ui-red: #ffa8ad;
+  --ui-warning: #fcd34d;
 }
 body {
   background: var(--ui-canvas);
@@ -102,6 +104,9 @@ body {
 }
 .app-shell .text-green-400 {
   color: var(--ui-green);
+}
+.app-shell :is(.text-amber-100, .text-amber-200, .text-amber-300, .text-amber-400) {
+  color: var(--ui-warning);
 }
 .app-shell .text-red-300,
 .app-shell .text-red-400 {

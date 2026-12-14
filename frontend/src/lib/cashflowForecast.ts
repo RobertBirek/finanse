@@ -1,5 +1,8 @@
 import type { CashflowForecast } from "../api/finance";
 
+export const loanForecastNotice =
+  "Prognoza nie dodaje automatycznie rat z harmonogramów kredytów. Sprawdź, czy ujęto je w planowanych wydatkach.";
+
 export function hasPaydayExclusions(forecast: CashflowForecast): boolean {
   return (
     forecast.has_excluded_obligations_before_payday ??

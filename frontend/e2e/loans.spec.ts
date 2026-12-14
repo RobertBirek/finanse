@@ -411,3 +411,16 @@ test("loan schedule error remains readable when agreements fail", async ({
     .analyze();
   expect(scan.violations).toEqual([]);
 });
+
+test("loan plan notice is readable on the settings page", async ({ page }) => {
+  const api = await loanFixtures(page);
+  await page.goto("/settings/finances/loans");
+  await expect(
+    page.getByText(/Plan ≠ wykonana płatność/).first(),
+  ).toBeVisible();
+  const scan = await new AxeBuilder({ page })
+    .withRules(["color-contrast"])
+    .analyze();
+  expect(scan.violations).toEqual([]);
+  api.assertLoanClean();
+});

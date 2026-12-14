@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ContextualSidebar } from "./ContextualSidebar";
 import { Layout } from "./Layout";
 import {
+  documentTitle,
   getContextForPathname,
   isMenuItemActive,
   navigationContexts,
@@ -226,5 +227,19 @@ describe("mobile navigation lifecycle", () => {
     const item = navigationContexts.find((c) => c.id === "finance")!.items[0];
     expect(isMenuItemActive(item, "/finances/accounts")).toBe(false);
     expect(isMenuItemActive(item, "/finances")).toBe(true);
+  });
+});
+
+describe("private browser titles", () => {
+  it.each([
+    ["/login", "Logowanie"],
+    ["/projects/private-id", "Szczegóły projektu"],
+    ["/finances/people/private-id/", "Szczegóły osoby · Finanse"],
+    ["/finances/imports/private-id", "Szczegóły importu · Finanse"],
+    ["/settings/finances/cards/private-id", "Szczegóły karty · Ustawienia"],
+    ["/settings/finances/loans/allegro-pay", "Allegro Pay · Ustawienia"],
+    ["/calendar", "Kalendarz"],
+  ])("labels %s without user data", (path, label) => {
+    expect(documentTitle(path)).toBe(label + " · Personal Advisor");
   });
 });

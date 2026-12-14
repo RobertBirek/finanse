@@ -1,5 +1,6 @@
 import { lazy, useEffect } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { documentTitle } from "./components/navigation";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "./stores/authStore";
 import { Layout } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
@@ -129,6 +130,10 @@ const FinanceCategoryProposals = lazy(() =>
 );
 
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = documentTitle(pathname);
+  }, [pathname]);
   const fetchUser = useAuthStore((s) => s.fetchUser);
 
   useEffect(() => {
