@@ -37,6 +37,9 @@ describe("CashflowForecast — budżety", () => {
     expect(
       screen.getByRole("heading", { name: "Budżety w tym miesiącu" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Prognoza nie dodaje automatycznie rat/),
+    ).toBeVisible();
     expect(screen.getByText("800,00 PLN")).toBeInTheDocument();
     expect(screen.getByText("480,00 PLN")).toBeInTheDocument();
     expect(screen.getByText("320,00 PLN")).toBeInTheDocument();

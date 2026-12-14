@@ -172,3 +172,26 @@ export function menuItemCurrent(item: NavigationMenuItem, pathname: string) {
 export function financeNavigationSearch(search: string) {
   return financePeriodSearch(periodFromSearch(new URLSearchParams(search)));
 }
+
+// Use static labels only. Names, identifiers and query parameters are private.
+export function documentTitle(pathname: string) {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/login") return "Logowanie · Personal Advisor";
+  const context = getContextForPathname(path);
+  const item = context.items.find((entry) => isMenuItemActive(entry, path));
+  if (!item) return "Personal Advisor";
+  const details: Record<string, string> = {
+    "/projects": "Szczegóły projektu",
+    "/finances/people": "Szczegóły osoby",
+    "/finances/imports": "Szczegóły importu",
+    "/settings/finances/cards": "Szczegóły karty",
+    "/settings/finances/loans": "Allegro Pay",
+  };
+  const label =
+    path === item.to ? item.label : (details[item.to] ?? item.label);
+  const section =
+    context.id === "finance" || context.id === "system"
+      ? " · " + context.label
+      : "";
+  return label + section + " · Personal Advisor";
+}

@@ -59,10 +59,12 @@ test("projects filter the complete list and request the latest entries of the se
     });
   });
   await page.goto("/projects");
+  await expect(page).toHaveTitle("Projekty · Personal Advisor");
   await expect(page.getByText("Wyjazd")).toBeVisible();
   await page.getByRole("button", { name: "Anulowany" }).click();
   await expect(page.getByText("Wyjazd")).toHaveCount(0);
   await page.getByText("Remont").click();
+  await expect(page).toHaveTitle("Szczegóły projektu · Personal Advisor");
   await expect(
     page.getByRole("heading", { name: "Remont", level: 1 }),
   ).toBeVisible();
@@ -73,6 +75,36 @@ test("projects filter the complete list and request the latest entries of the se
   await select.selectOption({ label: "Anulowane" });
   await expect.poll(() => status).toBe("cancelled");
   await expect(select).toHaveValue("cancelled");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  api.assertClean();
+});
+
+test("empty project filters are reversible and the form preserves a failed draft", async ({
+  page,
+}) => {
+  const api = await fixtures(page);
+  await page.route("**/api/work/projects", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({
+          json: [{ id: "p", name: "Bieżący projekt", status: "active" }],
+        }),
+  );
+  await page.goto("/projects");
+  await page.getByRole("button", { name: "Wstrzymany" }).click();
+  await page.getByRole("button", { name: "Pokaż wszystkie projekty" }).click();
+  await expect(page.getByText("Bieżący projekt")).toBeVisible();
+  const open = page.getByRole("button", { name: /Nowy projekt/ });
+  await open.click();
+  const name = page.getByLabel("Nazwa", { exact: true });
+  await expect(name).toHaveAttribute("maxlength", "200");
+  await name.fill("Nowy szkic");
+  await page.getByRole("button", { name: "Utwórz" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await open.click();
+  await expect(name).toHaveValue("Nowy szkic");
   await expect(page.getByRole("alert")).toHaveCount(0);
   api.assertClean();
 });

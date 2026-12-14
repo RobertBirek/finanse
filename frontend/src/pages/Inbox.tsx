@@ -39,10 +39,13 @@ export function Inbox() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim()) return;
+    if (createItem.isPending || !content.trim()) return;
     createItem.mutate(
       { content: content.trim() },
-      { onSuccess: () => setContent("") },
+      {
+        onSuccess: () =>
+          setContent((current) => (current === content ? "" : current)),
+      },
     );
   };
 

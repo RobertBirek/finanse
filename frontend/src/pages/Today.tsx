@@ -53,10 +53,13 @@ export function Today() {
 
   function handleQuickAdd(event: React.FormEvent) {
     event.preventDefault();
-    if (!newTitle.trim()) return;
+    if (createTask.isPending || !newTitle.trim()) return;
     createTask.mutate(
       { title: newTitle.trim() },
-      { onSuccess: () => setNewTitle("") },
+      {
+        onSuccess: () =>
+          setNewTitle((current) => (current === newTitle ? "" : current)),
+      },
     );
   }
 

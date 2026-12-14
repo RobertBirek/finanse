@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Dialog } from "../components/Dialog";
 import { QueryFeedback } from "../components/QueryFeedback";
 import { PageHeader } from "../components/PageHeader";
-import { useProjects, useCreateProject } from "../api/work";
+import { type Project, useProjects, useCreateProject } from "../api/work";
 import { projectStatusLabels } from "../lib/projectStatus";
 import { formatCalendarDate } from "../lib/date";
 
@@ -28,7 +28,7 @@ export function Projects() {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (createProject.isPending || !name.trim()) return;
     createProject.mutate(
       {
         name: name.trim(),
@@ -50,7 +50,13 @@ export function Projects() {
       <PageHeader
         title="Projekty"
         actions={
-          <button onClick={() => setShowCreate(true)} className="btn-primary">
+          <button
+            onClick={() => {
+              createProject.reset();
+              setShowCreate(true);
+            }}
+            className="btn-primary"
+          >
             + Nowy projekt
           </button>
         }
@@ -96,6 +102,8 @@ export function Projects() {
               </label>
               <input
                 id="project-name"
+                maxLength={200}
+                readOnly={createProject.isPending}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="input"
@@ -112,6 +120,7 @@ export function Projects() {
               </label>
               <textarea
                 id="project-description"
+                readOnly={createProject.isPending}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="input"
@@ -153,37 +162,25 @@ export function Projects() {
       >
         {projects?.length === 0 ? (
           <div className="card text-center py-12">
-            <p className="text-gray-500">Brak projektów</p>
+            {statusFilter === "all" ? (
+              <p className="text-gray-500">Brak projektów</p>
+            ) : (
+              <>
+                <p>Brak projektów z tym statusem.</p>
+                <button
+                  type="button"
+                  className="btn-secondary mt-3"
+                  onClick={() => setStatusFilter("all")}
+                >
+                  Pokaż wszystkie projekty
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {projects?.map((project) => (
-              <Link
-                key={project.id}
-                to={`/projects/${project.id}`}
-                className="card hover:border-gray-700 transition-colors block"
-              >
-                <div className="flex items-start justify-between mb-3">
-                  <h3 className="text-white font-medium [overflow-wrap:anywhere]">
-                    {project.name}
-                  </h3>
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-sm border ${statusColors[project.status]}`}
-                  >
-                    {projectStatusLabels[project.status]}
-                  </span>
-                </div>
-                {project.description && (
-                  <p className="text-sm text-gray-400 line-clamp-2 mb-3">
-                    {project.description}
-                  </p>
-                )}
-                {project.deadline && (
-                  <p className="text-xs text-gray-500">
-                    Termin: {formatCalendarDate(project.deadline)}
-                  </p>
-                )}
-              </Link>
+              <ProjectCard key={project.id} project={project} />
             ))}
           </div>
         )}
@@ -191,3 +188,37 @@ export function Projects() {
     </div>
   );
 }
+
+const ProjectCard = memo(function ProjectCard({
+  project,
+}: {
+  project: Project;
+}) {
+  return (
+    <Link
+      to={`/projects/${project.id}`}
+      className="card hover:border-gray-700 transition-colors block"
+    >
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <h3 className="text-white font-medium [overflow-wrap:anywhere]">
+          {project.name}
+        </h3>
+        <span
+          className={`shrink-0 text-xs px-2 py-0.5 rounded-sm border ${statusColors[project.status]}`}
+        >
+          {projectStatusLabels[project.status]}
+        </span>
+      </div>
+      {project.description && (
+        <p className="text-sm text-gray-400 line-clamp-2 mb-3 [overflow-wrap:anywhere]">
+          {project.description}
+        </p>
+      )}
+      {project.deadline && (
+        <p className="text-xs text-gray-500">
+          Termin: {formatCalendarDate(project.deadline)}
+        </p>
+      )}
+    </Link>
+  );
+});
