@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { SubscriptionReview } from "../../api/bankImports";
 import { SubscriptionSignals } from "./SubscriptionSignals";
@@ -54,4 +54,41 @@ it("flags a new charge after stable payments and avoids ambiguous links", () => 
   expect(screen.getByText(/Możliwa zmiana ceny/)).toBeTruthy();
   expect(screen.getByText(/kilka harmonogramów/)).toBeTruthy();
   expect(screen.queryByText(/Pasujący harmonogram/)).toBeNull();
+});
+
+it("filters schedule matches independently of payment status and keeps the original list", () => {
+  const items = [
+    series,
+    { ...series, merchant: "other", schedule: null },
+    { ...series, merchant: "third", schedule: null, multiple_schedules: true },
+  ];
+  render(<SubscriptionSignals accounts={[]} items={items} />);
+  const filter = screen.getByRole("combobox", {
+    name: "Dopasowanie harmonogramu",
+  });
+  const choose = (value: string) =>
+    fireEvent.change(filter, { target: { value } });
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+  choose("missing");
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText(/Nie znaleziono pasującego/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("1 z 3");
+  choose("multiple");
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText(/kilka harmonogramów/)).toBeTruthy();
+  choose("single");
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText(/Pasujący harmonogram: Service/)).toBeTruthy();
+  choose("all");
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+});
+
+it("allows resetting a filter with no results", () => {
+  render(<SubscriptionSignals accounts={[]} items={[series]} />);
+  const filter = screen.getByRole("combobox");
+  fireEvent.change(filter, { target: { value: "missing" } });
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("Brak subskrypcji");
+  fireEvent.change(filter, { target: { value: "all" } });
+  expect(screen.getByRole("article")).toBeTruthy();
 });
