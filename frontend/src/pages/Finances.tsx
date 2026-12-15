@@ -1,3 +1,4 @@
+import { ForecastInstallments } from "../components/finance/ForecastInstallments";
 import { useState, type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -19,7 +20,6 @@ import { formatCalendarDate } from "../lib/date";
 import {
   forecastExclusionLabel,
   hasPaydayExclusions,
-  loanForecastNotice,
 } from "../lib/cashflowForecast";
 import { TRANSACTION_TYPES } from "../lib/transactionSearch";
 import { MonthPicker } from "../components/finance/MonthPicker";
@@ -424,7 +424,7 @@ function ForecastPreview({
           {formatCalendarDate(lowest.date)}
         </p>
       ) : null}
-      <p className="mt-3 text-sm">{loanForecastNotice}</p>
+      <ForecastInstallments forecast={forecast} compact />
       <div className="finance-runway-footer">
         <div>
           <small>

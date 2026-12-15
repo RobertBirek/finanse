@@ -21,6 +21,7 @@ from app.finance.schemas import CashflowSuggestion
 @dataclass
 class BillProjection:
     entries: list[CashflowSuggestion]
+    payment_accounts: dict[uuid.UUID, uuid.UUID]
     day_changes_pln: dict[date, int]
     exclusions: list[str]
     covered_occurrences: set[tuple[uuid.UUID, date]]
@@ -187,6 +188,10 @@ async def project_bill_cashflows(
         )
     return BillProjection(
         entries=entries,
+        payment_accounts={
+            bill.id: bill.payment_account_id
+            for bill in payable_bills if bill.payment_account_id is not None
+        },
         day_changes_pln=changes,
         exclusions=sorted(set(exclusions)),
         covered_occurrences=covered,

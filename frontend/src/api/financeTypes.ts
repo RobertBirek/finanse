@@ -370,6 +370,15 @@ export interface CashflowBudgetSummary {
 export type CashflowDay = { date: string; projected_balance_pln: number };
 
 export interface CashflowForecast {
+  loan_installments?: {
+    loan_id: string;
+    loan_name: string;
+    installment_id: string;
+    due_date: string;
+    remaining_pln: number;
+    status: "included" | "possible_duplicate" | "account_unavailable";
+    possible_sources: string[];
+  }[];
   last_payday: string;
   next_payday: string;
   opening_balance_pln: number;

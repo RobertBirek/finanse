@@ -1,81 +1,67 @@
-"""Read-only comparison of unpaid installments and projected recurring expenses.
-
-A candidate is never proof of coverage. This review cannot change balances,
-create links or authorize a higher daily limit.
-"""
+"""Project outstanding installments without creating payments or inferred links."""
 
 from collections import defaultdict
-from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.finance.cashflow import get_cashflow_forecast
-from app.finance.cashflow_schemas import CashflowSuggestion
+from app.finance.cashflow_schemas import CashflowSuggestion, ForecastInstallment
 from app.finance.loan_schedule_projection import active_installment_predicate
 from app.finance.models import (
+    Account,
     FinancialTransaction,
     LoanAgreement,
     LoanInstallment,
     LoanPaymentLink,
     Posting,
-    ScheduledFinanceItem,
 )
 
 
-@dataclass(frozen=True)
-class InstallmentReview:
-    installment_id: UUID
-    due_date: date
-    remaining_pln: int
-    possible_occurrences: tuple[str, ...]
-
-
 def _candidates(
-    suggestions: list[CashflowSuggestion], accounts: dict[UUID, UUID]
+    suggestions: list[CashflowSuggestion],
+    accounts: dict[UUID, UUID],
+    bill_accounts: dict[UUID, UUID],
 ) -> dict[tuple[UUID, date, int], set[str]]:
     index: dict[tuple[UUID, date, int], set[str]] = defaultdict(set)
     for entry in suggestions:
         if (
-            entry.source == "recurring"
-            and entry.type == "expense"
-            and entry.currency == "PLN"
-            and entry.included_in_forecast
-            and entry.due_date is not None
-            and entry.amount_pln is not None
-            and entry.source_key
-            and entry.scheduled_item_id in accounts
-            and entry.scheduled_item_id is not None
+            entry.type != "expense"
+            or entry.currency != "PLN"
+            or not entry.included_in_forecast
+            or entry.due_date is None
+            or entry.amount_pln is None
+            or not entry.source_key
         ):
-            account = accounts[entry.scheduled_item_id]
-            index[account, entry.due_date, entry.amount_pln].add(entry.source_key)
+            continue
+        if entry.source == "recurring":
+            if entry.scheduled_item_id is None or entry.scheduled_item_id not in accounts:
+                continue
+            payer = accounts[entry.scheduled_item_id]
+        elif (
+            entry.source == "financial_document"
+            and entry.financial_document_id in bill_accounts
+            and entry.financial_document_id is not None
+        ):
+            payer = bill_accounts[entry.financial_document_id]
+        else:
+            continue
+        index[payer, entry.due_date, entry.amount_pln].add(entry.source_key)
     return dict(index)
 
 
 async def review_upcoming_installments(
-    db: AsyncSession, user_id: UUID, *, today: date
-) -> list[InstallmentReview]:
-    """Review only future and current dues inside the forecast, excluding payday."""
-    forecast = await get_cashflow_forecast(db, user_id, today=today)
-    if not forecast.days:
-        return []
-    accounts = dict(
-        (
-            await db.execute(
-                select(ScheduledFinanceItem.id, ScheduledFinanceItem.account_id).where(
-                    ScheduledFinanceItem.user_id == user_id,
-                    ScheduledFinanceItem.is_active.is_(True),
-                    ScheduledFinanceItem.type == "expense",
-                    ScheduledFinanceItem.currency == "PLN",
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
-    index = _candidates(forecast.suggestions, accounts)
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    today: date,
+    horizon_end: date,
+    suggestions: list[CashflowSuggestion],
+    accounts: dict[UUID, UUID],
+    bill_accounts: dict[UUID, UUID],
+) -> list[ForecastInstallment]:
+    index = _candidates(suggestions, accounts, bill_accounts)
     paid = (
         select(func.coalesce(func.sum(Posting.base_amount_pln), 0))
         .select_from(LoanPaymentLink)
@@ -91,35 +77,60 @@ async def review_upcoming_installments(
         .correlate(LoanInstallment, LoanAgreement)
         .scalar_subquery()
     )
-    remaining = (
-        LoanInstallment.principal_pln
-        + LoanInstallment.interest_pln
-        + LoanInstallment.fees_pln
-        - paid
-    )
+
+    total = LoanInstallment.principal_pln + LoanInstallment.interest_pln + LoanInstallment.fees_pln
     rows = await db.execute(
         select(
             LoanInstallment.id,
             LoanInstallment.due_date,
-            LoanAgreement.payment_account_id,
-            remaining,
+            LoanAgreement.id,
+            LoanAgreement.name,
+            Account.id,
+            Account.is_active,
+            Account.is_budget_account,
+            Account.currency,
+            total,
+            paid,
         )
+        .select_from(LoanInstallment)
         .join(LoanAgreement, LoanAgreement.id == LoanInstallment.loan_id)
+        .join(Account, Account.id == LoanAgreement.payment_account_id)
         .where(
             LoanAgreement.user_id == user_id,
+            Account.user_id == user_id,
             LoanAgreement.is_active.is_(True),
             LoanInstallment.user_id == user_id,
             active_installment_predicate(),
-            LoanInstallment.due_date >= today,
-            LoanInstallment.due_date <= forecast.days[-1].date,
-            LoanInstallment.due_date < forecast.next_payday,
+            LoanInstallment.due_date.between(today, horizon_end),
         )
         .order_by(LoanInstallment.due_date, LoanInstallment.id)
     )
-    return [
-        InstallmentReview(
-            i, due, int(amount), tuple(sorted(index.get((account, due, int(amount)), set())))
+    result = []
+    for item, due, loan, name, payer, active, budget, currency, original, settled in rows:
+        remaining = original - int(settled)
+        if remaining <= 0:
+            continue
+        # A recurring plan may still carry the original total after a partial payment.
+        matches = sorted(
+            {
+                key
+                for amount in {remaining, original}
+                for key in index.get((payer, due, amount), set())
+            }
         )
-        for i, due, account, amount in rows
-        if amount > 0
-    ]
+        result.append(
+            ForecastInstallment(
+                loan_id=loan,
+                loan_name=name,
+                installment_id=item,
+                due_date=due,
+                remaining_pln=remaining,
+                possible_sources=matches,
+                status="account_unavailable"
+                if not active or not budget or currency != "PLN"
+                else "possible_duplicate"
+                if matches
+                else "included",
+            )
+        )
+    return result

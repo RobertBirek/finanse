@@ -13,6 +13,7 @@ from app.finance.budgets import get_budget_status
 from app.finance.cashflow_projection import project_cashflow
 from app.finance.categorization_context import digest
 from app.finance.dates import _add_month, _local_today, _payday_bounds
+from app.finance.loan_forecast_review import review_upcoming_installments
 from app.finance.models import (
     Account,
     Category,
@@ -659,6 +660,11 @@ async def get_cashflow_forecast(
                     ),
                 )
             )
+    installments = await review_upcoming_installments(
+        db, user_id, today=today, horizon_end=horizon_end, suggestions=suggestions,
+        accounts={item.id: item.account_id for item in items},
+        bill_accounts=bill_projection.payment_accounts,
+    )
     opening_balance = await _budget_balance(db, user_id)
     budget_status = await get_budget_status(db, user_id, today.month, today.year)
     budgets = CashflowBudgetSummary(
@@ -669,6 +675,7 @@ async def get_cashflow_forecast(
     return project_cashflow(
         today=today, last_payday=last_payday, next_payday=next_payday, horizon_end=horizon_end,
         opening_balance=opening_balance, day_changes=day_changes, suggestions=suggestions, budgets=budgets,
+        installments=installments,
     )
 
 

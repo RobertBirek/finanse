@@ -258,3 +258,99 @@ for (const theme of ["light", "dark"]) {
     api.assertClean();
   });
 }
+
+for (const theme of ["light", "dark"]) {
+  test(`loan forecast flags possible duplicates in ${theme}`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    const api = await auditFixtures(page);
+    await page.addInitScript(
+      (value) => localStorage.setItem("advisor-theme", value),
+      theme,
+    );
+    const due = "2026-10-28";
+    const installment = {
+      loan_id: "loan-a",
+      loan_name: "Pożyczka testowa",
+      installment_id: "one",
+      remaining_pln: 12000,
+      due_date: due,
+      status: "possible_duplicate",
+      possible_sources: ["recurring-a"],
+    };
+    await page.route("**/api/finance/cashflow/forecast", (route) =>
+      route.fulfill({
+        json: {
+          last_payday: "2026-10-10",
+          next_payday: "2026-11-10",
+          opening_balance_pln: 50000,
+          projected_balance_before_next_payday_pln: 38000,
+          lowest_balance_pln: 18000,
+          safe_daily_limit_pln: null,
+          days: [
+            { date: due, projected_balance_pln: 38000 },
+            { date: "2026-11-10", projected_balance_pln: 18000 },
+          ],
+          budgets: {
+            total_budget_pln: 0,
+            total_spent_pln: 0,
+            remaining_pln: 0,
+          },
+          has_excluded_obligations: true,
+          has_excluded_obligations_before_payday: true,
+          excluded_obligation_reasons: ["loan_possible_duplicate"],
+          suggestions: [
+            {
+              source: "recurring",
+              source_key: "recurring-a",
+              name: "Plan bankowy",
+              type: "expense",
+              due_date: due,
+              scheduled_item_id: "plan",
+              amount_pln: 12000,
+              currency: "PLN",
+              included_in_forecast: true,
+              status: "due",
+              exclusion_reasons: [],
+            },
+          ],
+          loan_installments: [
+            installment,
+            {
+              ...installment,
+              installment_id: "two",
+              due_date: "2026-11-10",
+              remaining_pln: 20000,
+              status: "included",
+              possible_sources: [],
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto("/finances");
+    await expect(page.getByText(/Uwzględnione raty: 0 z 1/)).toBeVisible();
+    await page.getByRole("link", { name: /Przejdź do płynności/ }).click();
+    await expect(page.getByText(/Uwzględnione raty: 1 z 2/)).toBeVisible();
+    await expect(
+      page.getByText(/Raty nie doliczono.*Plan bankowy/),
+    ).toBeVisible();
+    await expect(page.getByText("Limit dzienny niepewny")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Pożyczka testowa/ }).first(),
+    ).toHaveAttribute("href", "/finances/loans?loan=loan-a");
+    await expect(page.getByText("Bezpiecznie dziennie")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBe(0);
+    const scan = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(scan.violations.map((v) => [v.id, v.nodes[0].html])).toEqual([]);
+    api.assertClean();
+  });
+}

@@ -7,6 +7,7 @@ from app.finance.cashflow_schemas import (
     CashflowDay,
     CashflowForecastResponse,
     CashflowSuggestion,
+    ForecastInstallment,
 )
 
 
@@ -20,10 +21,17 @@ def project_cashflow(
     day_changes: dict[date, int],
     suggestions: list[CashflowSuggestion],
     budgets: CashflowBudgetSummary,
+    installments: list[ForecastInstallment] | None = None,
 ) -> CashflowForecastResponse:
+    installments = installments or []
+    changes = day_changes.copy()
+    for row in installments:
+        if row.status == "included":
+            changes[row.due_date] -= row.remaining_pln
+    omitted_loans = [row for row in installments if row.status != "included"]
     balance = opening_balance
     days = []
-    for day, change in sorted(day_changes.items()):
+    for day, change in sorted(changes.items()):
         balance += change
         days.append(CashflowDay(date=day, projected_balance_pln=balance))
     before_payday = [day for day in days if day.date < next_payday]
@@ -38,6 +46,7 @@ def project_cashflow(
     omitted_before_payday = any(
         expense.due_date is None or expense.due_date < next_payday for expense in omitted_expenses
     )
+    omitted_before_payday |= any(row.due_date < next_payday for row in omitted_loans)
     projected_before_payday = (
         before_payday[-1].projected_balance_pln if covered_until_payday else None
     )
@@ -53,8 +62,10 @@ def project_cashflow(
     )
     exclusion_reasons = sorted(
         {reason for expense in omitted_expenses for reason in expense.exclusion_reasons}
+        | {f"loan_{row.status}" for row in omitted_loans}
     )
     return CashflowForecastResponse(
+        loan_installments=installments,
         last_payday=last_payday,
         next_payday=next_payday,
         opening_balance_pln=opening_balance,
