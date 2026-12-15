@@ -1,3 +1,5 @@
+import { CashflowComparison } from "./CashflowComparison";
+import { LiquiditySummary } from "./LiquiditySummary";
 import { ForecastInstallments } from "./ForecastInstallments";
 import {
   budgetProgress,
@@ -122,6 +124,7 @@ export function CashflowForecast({
           </p>
         </div>
       </div>
+      <LiquiditySummary forecast={forecast} />
       <ForecastInstallments forecast={forecast} />
       {forecast.has_excluded_obligations ? (
         <p className="mt-3 text-xs text-amber-300">
@@ -132,6 +135,7 @@ export function CashflowForecast({
           .
         </p>
       ) : null}
+      <CashflowComparison />
       <div className="mt-6 border-t border-gray-800 pt-4">
         <h3 className="mb-3 text-sm font-medium text-gray-400">
           Budżety w tym miesiącu

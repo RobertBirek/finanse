@@ -369,7 +369,24 @@ export interface CashflowBudgetSummary {
 
 export type CashflowDay = { date: string; projected_balance_pln: number };
 
+export interface CashflowShortfall {
+  date: string;
+  missing_pln: number;
+  at_opening: boolean;
+}
+
+export interface CashflowWindow {
+  days: number;
+  end_date: string;
+  closing_balance_pln: number;
+  lowest_balance_pln: number;
+  first_shortfall: CashflowShortfall | null;
+  has_exclusions: boolean;
+}
+
 export interface CashflowForecast {
+  available_today_pln?: number | null;
+  first_shortfall?: CashflowShortfall | null;
   loan_installments?: {
     loan_id: string;
     loan_name: string;

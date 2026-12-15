@@ -258,7 +258,24 @@ class ForecastInstallment(BaseModel):
     possible_sources: list[str] = Field(default_factory=list)
 
 
+class CashflowShortfall(BaseModel):
+    date: dt.date
+    missing_pln: int = Field(gt=0)
+    at_opening: bool
+
+
+class CashflowWindow(BaseModel):
+    days: int
+    end_date: dt.date
+    closing_balance_pln: int
+    lowest_balance_pln: int
+    first_shortfall: CashflowShortfall | None
+    has_exclusions: bool
+
+
 class CashflowForecastResponse(BaseModel):
+    available_today_pln: int | None = None
+    first_shortfall: CashflowShortfall | None = None
     loan_installments: list[ForecastInstallment] = Field(default_factory=list)
     last_payday: dt.date
     next_payday: dt.date

@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.finance.budgets import get_budget_status
-from app.finance.cashflow_projection import project_cashflow
+from app.finance.cashflow_projection import COMPARISON_WINDOWS, compare_windows, project_cashflow
+from app.finance.cashflow_schemas import CashflowWindow
 from app.finance.categorization_context import digest
 from app.finance.dates import _add_month, _local_today, _payday_bounds
 from app.finance.loan_forecast_review import review_upcoming_installments
@@ -429,6 +430,21 @@ async def get_cashflow_forecast(
     *,
     today: date | None = None,
 ) -> CashflowForecastResponse:
+    return await _build_forecast(db, user_id, today=today)
+
+
+async def get_cashflow_comparison(db: AsyncSession, user_id: uuid.UUID) -> list[CashflowWindow]:
+    forecast = await _build_forecast(db, user_id, horizon_days=max(COMPARISON_WINDOWS))
+    return compare_windows(forecast)
+
+
+async def _build_forecast(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    today: date | None = None,
+    horizon_days: int | None = None,
+) -> CashflowForecastResponse:
     today = today or _local_today()
     settings_result = await db.execute(
         select(FinanceSettings).where(FinanceSettings.user_id == user_id)
@@ -441,7 +457,8 @@ async def get_cashflow_forecast(
             forecast_horizon_days=30,
             overdue_grace_days=3,
         )
-    horizon_end = today + timedelta(days=settings.forecast_horizon_days - 1)
+    horizon = horizon_days if horizon_days is not None else settings.forecast_horizon_days
+    horizon_end = today + timedelta(days=horizon - 1)
     last_payday, next_payday = _payday_bounds(today, settings.payday_day)
     grace = timedelta(days=settings.overdue_grace_days)
     items = [item for item in await get_scheduled_items(db, user_id) if item.is_active]
@@ -498,7 +515,7 @@ async def get_cashflow_forecast(
         earliest_due=min((due for _, due in occurrences), default=today.replace(day=1)),
     )
     day_changes = {
-        today + timedelta(days=offset): 0 for offset in range(settings.forecast_horizon_days)
+        today + timedelta(days=offset): 0 for offset in range(horizon)
     }
     suggestions: list[CashflowSuggestion] = []
     resolutions = {

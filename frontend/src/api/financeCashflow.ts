@@ -10,6 +10,7 @@ import {
   type ConditionalRecurringObligationFromImportInput,
   type ScheduledFinanceConfirmation,
   type CashflowForecast,
+  type CashflowWindow,
 } from "./financeTypes";
 import { invalidateCashflowMutationQueries } from "./financeInvalidation";
 
@@ -30,6 +31,19 @@ export function useCashflowForecast() {
       );
       return data;
     },
+  });
+}
+
+export function useCashflowComparison() {
+  return useQuery({
+    queryKey: ["finance", "cashflow", "forecast", "comparison"],
+    queryFn: async ({ signal }) =>
+      (
+        await api.get<CashflowWindow[]>("/finance/cashflow/comparison", {
+          signal,
+        })
+      ).data,
+    staleTime: 0,
   });
 }
 

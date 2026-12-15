@@ -354,3 +354,87 @@ for (const theme of ["light", "dark"]) {
     api.assertClean();
   });
 }
+
+for (const theme of ["light", "dark"]) {
+  test(`cashflow comparison is read-only and accessible in ${theme}`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    const api = await auditFixtures(page);
+    await page.addInitScript(
+      (value) => localStorage.setItem("advisor-theme", value),
+      theme,
+    );
+    const requests: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname.startsWith("/api/finance/cashflow/"))
+        requests.push(r.method() + " " + new URL(r.url()).pathname);
+    });
+    const shortfall = {
+      date: "2026-12-01",
+      missing_pln: 1001,
+      at_opening: false,
+    };
+    await page.route("**/api/finance/cashflow/comparison", (route) =>
+      route.fulfill({
+        json: [
+          {
+            days: 30,
+            end_date: "2026-11-24",
+            closing_balance_pln: 34567,
+            lowest_balance_pln: 12000,
+            first_shortfall: null,
+            has_exclusions: false,
+          },
+          {
+            days: 60,
+            end_date: "2026-12-24",
+            closing_balance_pln: 7654,
+            lowest_balance_pln: -1234,
+            first_shortfall: shortfall,
+            has_exclusions: false,
+          },
+          {
+            days: 90,
+            end_date: "2027-01-23",
+            closing_balance_pln: 5678,
+            lowest_balance_pln: -1234,
+            first_shortfall: shortfall,
+            has_exclusions: true,
+          },
+        ],
+      }),
+    );
+    await page.goto("/finances/cashflow");
+    const toggle = page.getByRole("button", { name: "Porównaj okresy" });
+    await expect(toggle).toBeVisible();
+    await expect(page.getByText(/Jednorazowo dziś/)).toContainText("443,21 PLN");
+    expect(requests.some((r) => r.endsWith("/comparison"))).toBe(false);
+    await toggle.click();
+    const results = page.locator("#cashflow-comparison");
+    await expect(results.getByRole("listitem")).toHaveCount(3);
+    await expect(results.getByText("345,67 PLN")).toBeVisible();
+    await expect(results.getByText(/Pierwszy niedobór.*10,01 PLN/)).toHaveCount(
+      2,
+    );
+    await expect(results.getByText(/Szacunek pomija/)).toBeVisible();
+    await expect(results.getByText(/Bez prognozowanego/)).toHaveCount(1);
+    expect(requests.filter((r) => r.endsWith("/comparison"))).toEqual([
+      "GET /api/finance/cashflow/comparison",
+    ]);
+    expect(requests.every((r) => r.startsWith("GET "))).toBe(true);
+    await page.waitForLoadState("networkidle");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBe(0);
+    const scan = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(scan.violations.map((v) => [v.id, v.nodes[0].html])).toEqual([]);
+    await page.getByRole("button", { name: "Zwiń porównanie" }).click();
+    await expect(results).toBeHidden();
+    api.assertClean();
+  });
+}
