@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.finance.budgets import get_budget_status
-from app.finance.cashflow_projection import COMPARISON_WINDOWS, project_cashflow
+from app.finance.cashflow_projection import COMPARISON_WINDOWS, compare_windows, project_cashflow
+from app.finance.cashflow_schemas import CashflowWindow
 from app.finance.categorization_context import digest
 from app.finance.dates import _add_month, _local_today, _payday_bounds
 from app.finance.loan_forecast_review import review_upcoming_installments
@@ -428,7 +429,21 @@ async def get_cashflow_forecast(
     user_id: uuid.UUID,
     *,
     today: date | None = None,
-    for_comparison: bool = False,
+) -> CashflowForecastResponse:
+    return await _build_forecast(db, user_id, today=today)
+
+
+async def get_cashflow_comparison(db: AsyncSession, user_id: uuid.UUID) -> list[CashflowWindow]:
+    forecast = await _build_forecast(db, user_id, horizon_days=max(COMPARISON_WINDOWS))
+    return compare_windows(forecast)
+
+
+async def _build_forecast(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    today: date | None = None,
+    horizon_days: int | None = None,
 ) -> CashflowForecastResponse:
     today = today or _local_today()
     settings_result = await db.execute(
@@ -442,7 +457,7 @@ async def get_cashflow_forecast(
             forecast_horizon_days=30,
             overdue_grace_days=3,
         )
-    horizon = max(COMPARISON_WINDOWS) if for_comparison else settings.forecast_horizon_days
+    horizon = horizon_days if horizon_days is not None else settings.forecast_horizon_days
     horizon_end = today + timedelta(days=horizon - 1)
     last_payday, next_payday = _payday_bounds(today, settings.payday_day)
     grace = timedelta(days=settings.overdue_grace_days)
