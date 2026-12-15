@@ -2,6 +2,8 @@
 description: Przygotuj wersjonowany release i wdróż wyłącznie po zgodzie użytkownika
 ---
 
+Użyj finanse-release-operations. Po potwierdzeniu wydania uzgodnij stan karty i dokumentacji przez finanse-knowledge.
+
 Produkcja: `https://finanse.birek.online`, VPS Docker Compose. Nie migruj do Cloudflare.
 
 Dla zwykłych zmian aplikacji używaj zainstalowanego `finanse-release <pełny SHA>`.
