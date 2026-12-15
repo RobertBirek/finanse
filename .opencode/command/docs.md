@@ -2,6 +2,8 @@
 description: Zaktualizuj Kanban, dziennik decyzji i wersjonowane dokumenty projektu
 ---
 
+Użyj finanse-knowledge. Przy wznowieniu sprawdź dotychczasowe wpisy i identyfikator zdarzenia.
+
 Zaktualizuj dokumentację projektu po zakończonej sesji. Przeczytaj najpierw
 aktualne wersje plików, żeby zachować konwencję i nie nadpisać historii.
 
