@@ -248,7 +248,18 @@ class CashflowBudgetSummary(BaseModel):
     remaining_pln: int
 
 
+class ForecastInstallment(BaseModel):
+    loan_id: uuid.UUID
+    loan_name: str
+    installment_id: uuid.UUID
+    due_date: dt.date
+    remaining_pln: int = Field(gt=0)
+    status: Literal["included", "possible_duplicate", "account_unavailable"]
+    possible_sources: list[str] = Field(default_factory=list)
+
+
 class CashflowForecastResponse(BaseModel):
+    loan_installments: list[ForecastInstallment] = Field(default_factory=list)
     last_payday: dt.date
     next_payday: dt.date
     opening_balance_pln: int

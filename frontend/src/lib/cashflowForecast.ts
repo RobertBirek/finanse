@@ -13,6 +13,8 @@ export function hasPaydayExclusions(forecast: CashflowForecast): boolean {
 
 export function forecastExclusionLabel(reason: string): string {
   const labels: Record<string, string> = {
+    loan_possible_duplicate: "rata może być już ujęta w wydatkach",
+    loan_account_unavailable: "konto spłaty poza zakresem prognozy",
     recurring_match_uncertain: "niejednoznaczne dopasowanie płatności",
     recurring_amount_unknown: "brak kwoty płatności cyklicznej",
     recurring_overdue_uncertain: "zaległa płatność cykliczna do sprawdzenia",

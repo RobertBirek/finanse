@@ -109,6 +109,7 @@ export function loanApiErrorMessage(error: unknown): string | null {
 
 function invalidateLoans(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ["finance", "loans"] });
+  queryClient.invalidateQueries({ queryKey: ["finance", "cashflow", "forecast"] });
 }
 export function useLoans() {
   return useQuery({

@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.finance import loans
+from app.finance.cashflow import get_cashflow_forecast
 from app.finance.loan_schemas import LoanInstallmentCreate, LoanInstallmentUpdate
 from app.finance.models import LoanInstallment, LoanPaymentLink
 from tests.test_finance.test_account_currency import client_for
@@ -36,9 +37,13 @@ async def test_detail_and_list_exclude_superseded_future_but_preserve_history(db
             number=3, due_date=date(2027, 1, 1), principal_pln=3000, interest_pln=200, fees_pln=0
         ),
     )
+    before_forecast = await get_cashflow_forecast(db_session, owner.id, today=old.due_date)
+    assert [row.installment_id for row in before_forecast.loan_installments] == [old_id]
     revision = await schedule_version(db_session, owner.id, loan, receipt)
     old.superseded_by_revision_id = revision.id
     await db_session.flush()
+    after_forecast = await get_cashflow_forecast(db_session, owner.id, today=old.due_date)
+    assert not after_forecast.loan_installments
     before = await financial_history_snapshot(db_session)
     detail = await loans.get_loan(db_session, owner.id, loan.id)
     assert detail is not None
@@ -142,3 +147,19 @@ async def test_fingerprint_changes_for_fields_payments_and_unlinks_not_just_agre
     assert third.fingerprint != fourth.fingerprint
     assert first.installments[0].interest_pln == 500  # immutable preview input
     assert await load_schedule_state(db_session, other_owner.id, loan.id, lock=False) is None
+
+
+async def test_settled_installment_returns_to_forecast_after_unlink(db_session, owner):
+    loan, item, _ = await legacy_loan(db_session, owner.id)
+    transfer = await payment_transfer(db_session, owner.id, loan, amount=10500)
+    detail = await loans.link_loan_payment(db_session, owner.id, loan.id, item.id, transfer.id)
+    assert detail is not None
+    paid = await get_cashflow_forecast(db_session, owner.id, today=item.due_date)
+    assert not paid.loan_installments
+    assert await loans.unlink_loan_payment(
+        db_session, owner.id, loan.id, detail.installments[0].payments[0].id
+    )
+    reopened = await get_cashflow_forecast(db_session, owner.id, today=item.due_date)
+    assert reopened.opening_balance_pln == paid.opening_balance_pln
+    assert reopened.loan_installments[0].remaining_pln == 10500
+    assert reopened.days[0].projected_balance_pln == paid.days[0].projected_balance_pln - 10500

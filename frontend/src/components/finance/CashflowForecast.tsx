@@ -1,3 +1,4 @@
+import { ForecastInstallments } from "./ForecastInstallments";
 import {
   budgetProgress,
   type CashflowForecast as CashflowForecastData,
@@ -7,7 +8,6 @@ import { formatCalendarDate } from "../../lib/date";
 import {
   forecastExclusionLabel,
   hasPaydayExclusions,
-  loanForecastNotice,
 } from "../../lib/cashflowForecast";
 import { CashflowMetric } from "./SummaryCard";
 
@@ -122,7 +122,7 @@ export function CashflowForecast({
           </p>
         </div>
       </div>
-      <p className="mt-3 text-sm text-gray-400">{loanForecastNotice}</p>
+      <ForecastInstallments forecast={forecast} />
       {forecast.has_excluded_obligations ? (
         <p className="mt-3 text-xs text-amber-300">
           Pominięte pozycje:{" "}

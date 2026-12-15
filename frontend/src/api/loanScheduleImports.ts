@@ -115,6 +115,7 @@ export function invalidateScheduleQueries(
 ) {
   assertActor(actor);
   void client.invalidateQueries({ queryKey: ["finance", "loans"] });
+  void client.invalidateQueries({ queryKey: ["finance", "cashflow", "forecast"] });
   void client.invalidateQueries({ queryKey: scheduleKey(actor) });
 }
 export function useScheduleLoans() {
