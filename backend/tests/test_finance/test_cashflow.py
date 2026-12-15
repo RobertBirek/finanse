@@ -1287,3 +1287,31 @@ async def create_expense(
 async def row_count(db_session, model) -> int:
     result = await db_session.execute(select(func.count()).select_from(model))
     return result.scalar_one()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_comparison_respects_owner_and_preserves_saved_horizon(db_session, monkeypatch) -> None:
+    from tests.test_finance.test_account_currency import client_for
+
+    monkeypatch.setattr(cashflow, "_local_today", lambda: date(2026, 1, 1))
+    owner = uuid.uuid4()
+    settings = FinanceSettings(user_id=owner, forecast_horizon_days=7)
+    db_session.add(settings)
+    account = await create_account(db_session, owner, AccountCreate(name="Konto", type="checking"))
+    category = await create_category(db_session, owner, CategoryCreate(name="Czynsz", type="expense"))
+    await create_scheduled_item(db_session, owner, scheduled_item_data(account.id, category.id))
+    async with client_for(db_session, owner) as client:
+        response = await client.get("/api/finance/cashflow/comparison")
+        assert response.status_code == 200
+        assert [row["closing_balance_pln"] for row in response.json()] == [-4000, -8000, -12000]
+        normal = await client.get("/api/finance/cashflow/forecast")
+        assert len(normal.json()["days"]) == 7
+        assert normal.json()["available_today_pln"] is None
+    await db_session.refresh(settings)
+    assert settings.forecast_horizon_days == 7
+    other = uuid.uuid4()
+    async with client_for(db_session, other) as client:
+        response = await client.get("/api/finance/cashflow/comparison")
+        assert [row["closing_balance_pln"] for row in response.json()] == [0,0,0]
+    assert await db_session.scalar(select(FinanceSettings).where(FinanceSettings.user_id == other)) is None

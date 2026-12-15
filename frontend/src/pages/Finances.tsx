@@ -1,3 +1,4 @@
+import { LiquiditySummary } from "../components/finance/LiquiditySummary";
 import { ForecastInstallments } from "../components/finance/ForecastInstallments";
 import { useState, type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -424,6 +425,7 @@ function ForecastPreview({
           {formatCalendarDate(lowest.date)}
         </p>
       ) : null}
+      <LiquiditySummary forecast={forecast} compact />
       <ForecastInstallments forecast={forecast} compact />
       <div className="finance-runway-footer">
         <div>

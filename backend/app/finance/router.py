@@ -18,12 +18,14 @@ from app.finance.annotations import AnnotationError
 from app.finance.bills_router import router as bills_router
 from app.finance.budgets_router import router as budgets_router
 from app.finance.cashflow import ScheduleConfirmationConflict
+from app.finance.cashflow_projection import compare_windows
 from app.finance.cashflow_scenario import (
     CashflowScenarioResult,
     FinanceScenarioInput,
     installment_payments,
     simulate_payments,
 )
+from app.finance.cashflow_schemas import CashflowWindow
 from app.finance.categories_router import router as categories_router
 from app.finance.categorization_context import digest
 from app.finance.categorization_router import router as categorization_router
@@ -761,6 +763,15 @@ async def get_cashflow_forecast_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     return await get_cashflow_forecast(db, current_user.id)
+
+
+@router.get("/cashflow/comparison", response_model=list[CashflowWindow])
+async def compare_cashflow_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CashflowWindow]:
+    forecast = await get_cashflow_forecast(db, current_user.id, for_comparison=True)
+    return compare_windows(forecast)
 
 
 @router.get("/cashflow/reference-rate/{currency}")

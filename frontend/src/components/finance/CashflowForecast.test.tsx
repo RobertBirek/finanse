@@ -151,3 +151,49 @@ it("retries a failed cashflow request", () => {
   fireEvent.click(screen.getByRole("button", { name: "Spróbuj ponownie" }));
   expect(retry).toHaveBeenCalledOnce();
 });
+
+it("shows one-off spending separately and dates the first shortfall", () => {
+  const data = makeForecast({
+    available_today_pln: 12345,
+    first_shortfall: {
+      date: "2026-08-11",
+      missing_pln: 301,
+      at_opening: false,
+    },
+  });
+  const { rerender } = render(
+    <CashflowForecast forecast={data} loading={false} error={false} />,
+  );
+  expect(screen.getByText("123,45 PLN")).toBeVisible();
+  expect(
+    screen.getByText(/Pierwszy niedobór.*11.08.2026.*3,01 PLN/),
+  ).toBeVisible();
+  rerender(
+    <CashflowForecast
+      forecast={{ ...data, has_excluded_obligations_before_payday: true }}
+      loading={false}
+      error={false}
+    />,
+  );
+  expect(screen.queryByText("123,45 PLN")).not.toBeInTheDocument();
+  expect(screen.getByText("Brak pełnych danych")).toBeVisible();
+});
+
+it("distinguishes a zero allowance from missing data", () => {
+  render(
+    <CashflowForecast
+      forecast={makeForecast({
+        available_today_pln: 0,
+        first_shortfall: {
+          date: "2026-08-01",
+          missing_pln: 1,
+          at_opening: true,
+        },
+      })}
+      loading={false}
+      error={false}
+    />,
+  );
+  expect(screen.getByText("0,00 PLN")).toBeVisible();
+  expect(screen.getByText(/Niedobór na otwarciu.*0,01 PLN/)).toBeVisible();
+});

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.finance.budgets import get_budget_status
-from app.finance.cashflow_projection import project_cashflow
+from app.finance.cashflow_projection import COMPARISON_WINDOWS, project_cashflow
 from app.finance.categorization_context import digest
 from app.finance.dates import _add_month, _local_today, _payday_bounds
 from app.finance.loan_forecast_review import review_upcoming_installments
@@ -428,6 +428,7 @@ async def get_cashflow_forecast(
     user_id: uuid.UUID,
     *,
     today: date | None = None,
+    for_comparison: bool = False,
 ) -> CashflowForecastResponse:
     today = today or _local_today()
     settings_result = await db.execute(
@@ -441,7 +442,8 @@ async def get_cashflow_forecast(
             forecast_horizon_days=30,
             overdue_grace_days=3,
         )
-    horizon_end = today + timedelta(days=settings.forecast_horizon_days - 1)
+    horizon = max(COMPARISON_WINDOWS) if for_comparison else settings.forecast_horizon_days
+    horizon_end = today + timedelta(days=horizon - 1)
     last_payday, next_payday = _payday_bounds(today, settings.payday_day)
     grace = timedelta(days=settings.overdue_grace_days)
     items = [item for item in await get_scheduled_items(db, user_id) if item.is_active]
@@ -498,7 +500,7 @@ async def get_cashflow_forecast(
         earliest_due=min((due for _, due in occurrences), default=today.replace(day=1)),
     )
     day_changes = {
-        today + timedelta(days=offset): 0 for offset in range(settings.forecast_horizon_days)
+        today + timedelta(days=offset): 0 for offset in range(horizon)
     }
     suggestions: list[CashflowSuggestion] = []
     resolutions = {

@@ -236,6 +236,9 @@ export async function fixtures(
         projected_balance_before_next_payday_pln: 44321,
         lowest_balance_pln: 44321,
         safe_daily_limit_pln: 2216,
+        available_today_pln: 44321,
+        first_shortfall: null,
+        loan_installments: [],
         days: [
           { date: "2026-10-26", projected_balance_pln: 54321 },
           { date: "2026-11-09", projected_balance_pln: 44321 },
