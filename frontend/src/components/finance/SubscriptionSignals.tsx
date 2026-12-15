@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { SubscriptionReview } from "../../api/bankImports";
 import type { Account } from "../../api/finance";
 import { sourceMoney } from "./imports/importPresentation";
@@ -8,6 +9,18 @@ const labels = {
   ambiguous: "Kolejne obciążenia wymagają sprawdzenia",
 };
 
+const filters = [
+  { id: "all", label: "Wszystkie" },
+  { id: "missing", label: "Brak dopasowania" },
+  { id: "multiple", label: "Kilka dopasowań" },
+  { id: "single", label: "Jedno dopasowanie" },
+];
+
+function matchType(item: SubscriptionReview) {
+  if (item.multiple_schedules) return "multiple";
+  return item.schedule === null ? "missing" : "single";
+}
+
 export function SubscriptionSignals({
   items,
   accounts,
@@ -15,6 +28,10 @@ export function SubscriptionSignals({
   items: SubscriptionReview[];
   accounts: Pick<Account, "id" | "name">[];
 }) {
+  const [filter, setFilter] = useState("all");
+  const visible = items.filter(
+    (item) => filter === "all" || matchType(item) === filter,
+  );
   if (!items.length) return null;
   return (
     <section className="space-y-3">
@@ -23,7 +40,28 @@ export function SubscriptionSignals({
         Trzy miesiące historii konta, w tym przynajmniej jedna płatność z
         wyciągu. Dopasowanie nie zmienia salda ani prognozy.
       </p>
-      {items.map((item) => {
+      <div className="flex flex-wrap items-end gap-3 text-sm">
+        <label className="min-w-0 space-y-1">
+          <span className="block">Dopasowanie harmonogramu</span>
+          <select
+            className="input w-full"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          >
+            {filters.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p role="status" className="py-2">
+          {visible.length
+            ? `Widoczne: ${visible.length} z ${items.length}`
+            : "Brak subskrypcji dla tego filtra."}
+        </p>
+      </div>
+      {visible.map((item) => {
         const [first, previous, latest] = item.charges;
         const delta = latest.amount - previous.amount;
         const fx =
@@ -34,6 +72,7 @@ export function SubscriptionSignals({
             key={JSON.stringify([
               item.account_id,
               item.merchant,
+              item.currency,
               item.expected,
             ])}
             className="space-y-2 rounded-lg border border-gray-700 p-3 text-sm"
@@ -72,8 +111,10 @@ export function SubscriptionSignals({
             )}
             {item.multiple_schedules ? (
               <p>Pasuje kilka harmonogramów. Sprawdź ręcznie.</p>
+            ) : item.schedule === null ? (
+              <p>Nie znaleziono pasującego harmonogramu.</p>
             ) : (
-              item.schedule && <p>Pasujący harmonogram: {item.schedule}</p>
+              <p>Pasujący harmonogram: {item.schedule}</p>
             )}
             <details>
               <summary className="cursor-pointer">Porównaj płatności</summary>
