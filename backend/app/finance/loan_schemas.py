@@ -87,7 +87,15 @@ class LoanResponse(BaseModel):
     requires_accounting_review: Literal[True] = True
 
 
+class OverpaymentOption(BaseModel):
+    due_date: dt.date
+    bank_number: int
+    principal_pln: int
+    months: int
+
+
 class LoanDetailResponse(LoanResponse):
+    overpayment_options: list[OverpaymentOption] = Field(default_factory=list)
     installments: list[LoanInstallmentResponse]
     active_schedule_revision_id: uuid.UUID | None = None
 

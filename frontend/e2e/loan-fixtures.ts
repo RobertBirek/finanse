@@ -31,6 +31,7 @@ export async function loanFixtures(
     unlinkConflict?: boolean;
     detailError?: boolean;
     dueDate?: string;
+    importedSchedule?: boolean;
   } = {},
 ) {
   const api = await fixtures(page);
@@ -66,6 +67,25 @@ export async function loanFixtures(
     return {
       id: loanId,
       name: "Kredyt testowy Q7",
+      ...(options.importedSchedule
+        ? {
+            active_schedule_revision_id: "schedule-1",
+            overpayment_options: [
+              {
+                bank_number: 7,
+                due_date: "2030-01-31",
+                principal_pln: 1000003,
+                months: 12,
+              },
+              {
+                bank_number: 8,
+                due_date: "2030-02-28",
+                principal_pln: 910003,
+                months: 11,
+              },
+            ],
+          }
+        : {}),
       account_id: debtId,
       payment_account_id: account.id,
       is_active: true,

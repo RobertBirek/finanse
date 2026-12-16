@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     DOCUMENT_MAX_PAGES: PositiveInt = 100
     DOCUMENT_SCAN_MAX_PAGES: int = Field(default=12, ge=2, le=100)
     DOCUMENT_SCAN_TIMEOUT_SECONDS: PositiveFloat = 45
+    LOAN_PREVIEW_MAX_MONTHS: PositiveInt = 600
     FINANCE_IMPORT_MAX_CSV_ROWS: PositiveInt = 100000
     FINANCE_IMPORT_MAX_TEXT_CHARS: PositiveInt = 2 * 1024 * 1024
     FINANCE_IMPORT_MAX_ATTEMPTS: PositiveInt = 3

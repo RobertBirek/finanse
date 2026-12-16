@@ -347,3 +347,22 @@ async def test_future_link_omitted_from_new_plan_blocks_the_whole_activation(
         )
     assert await financial_history_snapshot(db_session) == before
     assert await db_session.scalar(select(func.count()).select_from(LoanScheduleRevision)) == 0
+
+
+async def test_active_import_projects_overpayment_options_only_for_owner(
+    db_session, owner, tmp_path, monkeypatch
+) -> None:
+    from app.finance.loan_schedule_commands import activate_schedule
+
+    case, _, request = await confirmed_case(db_session, owner.id, tmp_path, monkeypatch)
+    await activate_schedule(db_session, owner.id, case.batch.id, request, "preview-options")
+    monkeypatch.setattr(loans, "_local_today", lambda: case.parsed.rows[0].due_date)
+    before = await financial_history_snapshot(db_session)
+    detail = await loans.get_loan(db_session, owner.id, case.loan.id)
+    assert detail is not None
+    assert [(p.bank_number, p.principal_pln, p.months) for p in detail.overpayment_options] == [
+        (1, 200000, 2),
+        (2, 100000, 1),
+    ]
+    assert await loans.get_loan(db_session, uuid.uuid4(), case.loan.id) is None
+    assert await financial_history_snapshot(db_session) == before

@@ -22,6 +22,7 @@ from app.finance.loan_schemas import (
     LoanResponse,
     LoanUpdate,
 )
+from app.finance.overpayment import Assumptions, Comparison, compare
 from app.identity.models import User
 from app.identity.router import get_current_user
 
@@ -210,3 +211,12 @@ async def unlink_payment(
     if not await loans.unlink_loan_payment(db, current_user.id, loan_id, link_id):
         raise HTTPException(404, "Payment link not found")
     return Response(status_code=204)
+
+
+@router.post("/overpayment/preview", dependencies=[Depends(get_current_user)])
+def preview_overpayment(data: Assumptions, response: Response) -> Comparison:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return compare(data)
+    except ValueError as error:
+        raise HTTPException(422, "Sprawdź kwoty, okres i oprocentowanie.") from error

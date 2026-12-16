@@ -1,3 +1,4 @@
+import { OverpaymentPreview } from "../components/finance/loans/OverpaymentPreview";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -163,6 +164,12 @@ export function FinanceLoans() {
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 30);
   const horizonDate = localDateIso(horizon);
+  const selectedDetail =
+    selected?.kind === "loan"
+      ? activeLoanDetails.find(
+          (query) => query.data?.id === selected.id && !query.isError,
+        )?.data
+      : undefined;
   const upcoming = activeLoanDetails
     .flatMap(({ data }) =>
       data
@@ -210,6 +217,7 @@ export function FinanceLoans() {
           </Link>
         }
       />
+      <OverpaymentPreview loan={selectedDetail} />
       <section className="card mt-4" aria-label="Nadchodzące raty">
         <h2 className="text-lg font-semibold text-white">
           Nadchodzące raty (30 dni)

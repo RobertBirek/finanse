@@ -33,6 +33,7 @@ from app.finance.models import (
     LoanPaymentLink,
     Posting,
 )
+from app.finance.overpayment_options import schedule_options
 from app.finance.queries import lock_accounts
 
 
@@ -460,6 +461,7 @@ async def _detail(db: AsyncSession, loan: LoanAgreement) -> LoanDetailResponse:
         paid_pln=paid,
         remaining_pln=total - paid,
         installments=responses,
+        overpayment_options=schedule_options(loan, responses, source_rows, _local_today()),
         active_schedule_revision_id=loan.active_schedule_revision_id,
     )
 

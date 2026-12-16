@@ -65,7 +65,14 @@ export type Loan = {
   remaining_pln: number;
   requires_accounting_review: boolean;
 };
+export type OverpaymentOption = {
+  due_date: string;
+  bank_number: number;
+  principal_pln: number;
+  months: number;
+};
 export type LoanDetail = Loan & {
+  overpayment_options?: OverpaymentOption[];
   installments: LoanInstallment[];
   active_schedule_revision_id?: string | null;
 };
@@ -109,7 +116,9 @@ export function loanApiErrorMessage(error: unknown): string | null {
 
 function invalidateLoans(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ["finance", "loans"] });
-  queryClient.invalidateQueries({ queryKey: ["finance", "cashflow", "forecast"] });
+  queryClient.invalidateQueries({
+    queryKey: ["finance", "cashflow", "forecast"],
+  });
 }
 export function useLoans() {
   return useQuery({
