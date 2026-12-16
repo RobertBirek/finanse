@@ -2,10 +2,15 @@
 
 Backlog zadań ze statusami.
 
+## P5 — Strategie spłaty — 2026-12-16
+
+- [x] Porównać trzy warianty przy wspólnym budżecie i wskazać pierwszy niedobór.
+- [ ] Zweryfikować zakres wydania i wyniki CI przed wdrożeniem.
+
 ## P4 — Płynność po nadpłacie — 2026-12-16
 
 - [x] Połączyć symulator z prognozą do wypłaty i sprawdzić przypadki niepełnych danych.
-- [ ] Potwierdzić w CI izolację właścicieli i brak zmian prognozy w PostgreSQL.
+- [x] Potwierdzić w CI izolację właścicieli i brak zmian prognozy w PostgreSQL.
 
 ## Audyt zależności frontendu — 2026-12-01
 

@@ -99,3 +99,40 @@ Testy w `test_overpayment_liquidity.py` obejmują m.in. przejściowy niedobór
 przed wpływem i koszt prowizji. Test dwóch właścicieli w `test_cashflow.py`
 wymaga syntetycznej bazy. Playwright sprawdza formularz z odpowiedziami
 symulowanego API.
+
+## P5 · Strategie spłaty kilku kredytów
+
+Na koniec wybranego miesiąca użytkownik podaje kapitał po racie, liczbę
+pozostałych miesięcy, nominalną stopę roczną i stałą opłatę za każdą
+nadpłatę dla co najmniej dwóch umów w PLN. Może pobrać kapitał i okres
+z aktywnego harmonogramu P3 po potwierdzeniu terminowych spłat. Lista
+źródeł dotyczy jednego wspólnego miesiąca. Formularz wyklucza ponowne
+wybranie umowy. Dla ręcznych danych użytkownik odpowiada za ich kompletność
+i unikalność. Nazwy i identyfikatory pozostają w przeglądarce.
+
+Pierwsza rata przypada w kolejnym miesiącu. Model zakłada stałą stopę,
+równe raty 30/360 i skracanie okresu. Wszystkie kwoty oblicza backend
+w groszach. Każdy wariant ma ten sam miesięczny budżet. Użytkownik
+sam uwzględnia w nim rezerwę na inne wydatki. P4 sprawdza bieżący okres
+do wypłaty i nie przesądza o dostępności środków w kolejnych miesiącach.
+
+1. W każdym miesiącu najpierw pokrywamy wszystkie raty. Niedobór kończy
+   dany wariant bez prognozy końca spłaty. Przy niedoborze w wariancie
+   bazowym nie podajemy oszczędności pozostałych wariantów.
+2. Wariant bazowy pozostawia nadwyżkę. Lawina wybiera najwyższą stopę,
+   śnieżna kula najmniejsze saldo po racie. Remisy rozstrzyga kolejność
+   wpisania. Po zamknięciu kredytu pozostała nadwyżka może trafić na kolejny
+   kredyt jeszcze w tym samym miesiącu.
+3. Prowizja mieści się w budżecie i obciąża każdą dodatnią nadpłatę.
+   Jeżeli środków nie wystarcza na opłatę i choć grosz nadpłaty, w tym
+   miesiącu kończymy rozdział nadwyżki. Nie przenosimy jej na kolejny miesiąc.
+   Koszt może przewyższać zaoszczędzone odsetki.
+
+Uwierzytelniony endpoint `POST /api/finance/loans/strategies/preview`
+nie pobiera zapisanych umów ani nie zapisuje wyników. Obowiązują ustawienia
+`LOAN_PREVIEW_MAX_MONTHS` i `LOAN_STRATEGY_MAX_LOANS` (domyślnie 30 umów).
+Zmiana `backend/app/config.py` wymaga sprawdzenia zakresu przed wydaniem.
+
+Testy `test_repayment_strategy.py` obejmują bilans kosztów, miesięczny budżet,
+prowizje, zaokrąglenia, remis, zmianę roku i kontrolę dostępu.
+`repayment-strategy.spec.ts` sprawdza przepływ z danymi syntetycznymi.

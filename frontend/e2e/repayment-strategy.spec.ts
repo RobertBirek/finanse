@@ -1,0 +1,115 @@
+import { test, expect } from "@playwright/test";
+import { loanFixtures } from "./loan-fixtures";
+
+test("portfolio priorities, isolation and shortfall", async ({ page }) => {
+  const api = await loanFixtures(page, { importedSchedule: true });
+  let hits = 0;
+  await page.route("**/api/finance/loans/strategies/preview", async (route) => {
+    const body = route.request().postDataJSON();
+    hits++;
+    expect(body).toEqual({
+      start_month: "2030-01",
+      budget: hits === 1 ? 150000 : 0,
+      loans: [
+        { principal: 1000003, months: 12, rate_bps: 800, fee: 0 },
+        { principal: 200000, months: 10, rate_bps: 0, fee: 500 },
+      ],
+    });
+    const short = { month: "2030-02", missing: 106989 };
+    await route.fulfill({
+      json:
+        hits === 1
+          ? {
+              baseline: {
+                end_month: "2031-01",
+                interest: 43862,
+                fees: 0,
+                total: 1243865,
+                savings: null,
+                payoff: [
+                  { loan: 1, month: "2030-11" },
+                  { loan: 0, month: "2031-01" },
+                ],
+                first_extra: null,
+              },
+              avalanche: {
+                end_month: "2030-10",
+                interest: 30002,
+                fees: 1000,
+                total: 1231005,
+                savings: 12860,
+                payoff: [
+                  { loan: 0, month: "2030-09" },
+                  { loan: 1, month: "2030-10" },
+                ],
+                first_extra: 0,
+              },
+              snowball: {
+                end_month: "2030-10",
+                interest: 34483,
+                fees: 1500,
+                total: 1235986,
+                savings: 7879,
+                payoff: [
+                  { loan: 1, month: "2030-05" },
+                  { loan: 0, month: "2030-10" },
+                ],
+                first_extra: 1,
+              },
+            }
+          : { baseline: short, avalanche: short, snowball: short },
+    });
+  });
+  await page.goto("/finances/loans");
+  const panel = page
+    .locator("details")
+    .filter({ hasText: "Porównaj strategie spłaty" });
+  await panel.locator("summary").click();
+  await panel.getByText("Dodaj kredyt").click();
+  await panel.getByText("Usuń kredyt 3").click();
+  await panel.getByLabel("Miesiąc ostatniej").fill("2030-01");
+  const budget = panel.getByLabel("Budżet miesięczny");
+  await budget.fill("1500");
+  const first = panel.getByRole("group", { name: "Kredyt 1" });
+  const second = panel.getByRole("group", { name: "Kredyt 2" });
+  await first.getByRole("combobox").selectOption({ index: 1 });
+  await expect(first.getByLabel("Kapitał po racie")).toHaveValue("10000.03");
+  await expect(second.getByRole("option").last()).toHaveJSProperty(
+    "disabled",
+    true,
+  );
+  await first.getByLabel("Stopa roczna").fill("8");
+  await first.getByLabel("Prowizja").fill("0");
+  await second.getByLabel("Nazwa").fill("Raty");
+  await second.getByLabel("Kapitał po racie").fill("2000");
+  await second.getByLabel("Pozostałe raty").fill("10");
+  await second.getByLabel("Stopa roczna").fill("0");
+  await second.getByLabel("Prowizja").fill("5,00");
+  const submit = panel.getByText("Porównaj spłaty");
+  await submit.click();
+  expect(hits).toBe(0);
+  await panel.getByRole("checkbox").check();
+  await submit.click();
+  const result = panel.getByRole("region", { name: "Wyniki porównania" });
+  await expect(result).toContainText("128,60");
+  await expect(result).toContainText("78,79");
+  await expect(result).toContainText("Pierwsza nadpłata · Raty");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await budget.fill("0");
+  await expect(result).toHaveCount(0);
+  await submit.click();
+  await expect(result.getByText(/zabraknie/)).toHaveCount(3);
+  await expect(result).not.toContainText("Koniec spłaty");
+  await panel.getByLabel("Miesiąc ostatniej").fill("2030-02");
+  await expect(result).toHaveCount(0);
+  await expect(first.getByLabel("Kapitał po racie")).toHaveValue("");
+  await panel.getByText("Wyczyść porównanie").click();
+  await expect(budget).toHaveValue("");
+  await expect(second.getByLabel("Nazwa")).toHaveValue("");
+  expect(hits).toBe(2);
+  api.assertLoanClean();
+});

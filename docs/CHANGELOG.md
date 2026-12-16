@@ -2,7 +2,14 @@
 
 Wszystkie istotne zmiany w projekcie.
 
-## [Nie wydano] — 2026-12-16 — Płynność po nadpłacie
+## [Nie wydano] — 2026-12-16 — Strategie spłaty
+
+### Added
+
+- Porównanie spłaty bez nadpłat, lawiny i śnieżnej kuli dla wielu umów
+  w PLN z uwzględnieniem prowizji, dat zamknięcia i niedoboru budżetu.
+
+## [a3002c4] — 2026-12-16 — Płynność po nadpłacie
 
 ### Added
 

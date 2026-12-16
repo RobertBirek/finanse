@@ -30,6 +30,7 @@ from app.finance.overpayment_liquidity import (
     LiquidityRequest,
     assess_liquidity,
 )
+from app.finance.repayment_strategy import Portfolio, Strategies, compare_strategies
 from app.identity.models import User
 from app.identity.router import get_current_user
 
@@ -246,3 +247,12 @@ async def preview_overpayment_liquidity(
     return LiquidityComparison(
         **comparison.model_dump(), liquidity=assess_liquidity(data, forecast, today)
     )
+
+
+@router.post("/strategies/preview", dependencies=[Depends(get_current_user)])
+def preview_strategies(data: Portfolio, response: Response) -> Strategies:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return compare_strategies(data)
+    except ValueError as error:
+        raise HTTPException(422, "Sprawdź zakres dat, kwoty i oprocentowanie.") from error
