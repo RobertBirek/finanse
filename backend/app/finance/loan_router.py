@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.finance import loans
+from app.finance.cashflow import get_cashflow_forecast
+from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
 from app.finance.imports.schemas import CardStatementPlanObservation
 from app.finance.loan_schedule_projection import ScheduleMutationConflict
@@ -23,6 +25,11 @@ from app.finance.loan_schemas import (
     LoanUpdate,
 )
 from app.finance.overpayment import Assumptions, Comparison, compare
+from app.finance.overpayment_liquidity import (
+    LiquidityComparison,
+    LiquidityRequest,
+    assess_liquidity,
+)
 from app.identity.models import User
 from app.identity.router import get_current_user
 
@@ -215,8 +222,27 @@ async def unlink_payment(
 
 @router.post("/overpayment/preview", dependencies=[Depends(get_current_user)])
 def preview_overpayment(data: Assumptions, response: Response) -> Comparison:
+    return _comparison(data, response)
+
+
+def _comparison(data: Assumptions, response: Response) -> Comparison:
     response.headers["Cache-Control"] = "no-store"
     try:
         return compare(data)
     except ValueError as error:
         raise HTTPException(422, "Sprawdź kwoty, okres i oprocentowanie.") from error
+
+
+@router.post("/overpayment/liquidity")
+async def preview_overpayment_liquidity(
+    data: LiquidityRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> LiquidityComparison:
+    comparison = _comparison(data, response)
+    today = _local_today()
+    forecast = await get_cashflow_forecast(db, current_user.id, today=today)
+    return LiquidityComparison(
+        **comparison.model_dump(), liquidity=assess_liquidity(data, forecast, today)
+    )

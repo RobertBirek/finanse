@@ -74,3 +74,28 @@ Testy w `test_overpayment_options.py` obejmują granicę roku, składniki
 rat, niespójny plan i obcego właściciela. Test w `test_activation.py`
 wymaga syntetycznej bazy i sprawdza odczyt po aktywacji importu. W testach
 przeglądarkowych źródłem danych jest syntetyczna odpowiedź API.
+
+## P4 · Płynność do wypłaty
+
+Puste pole bufora pozostawia symulację P3 bez odczytu budżetu. Kwota
+od zera włącza prognozę dla zalogowanego użytkownika. Symulacja nie
+zmienia ustawień, harmonogramu ani księgi.
+
+Prognoza sumuje konta budżetowe. Okres zaczyna się dziś i kończy dzień
+przed kolejną wypłatą. Nadpłata i prowizja obciążają saldo na początku
+wybranego dnia, przed wpływami. Zachowujemy dotychczasowe raty w prognozie
+i nie zakładamy oszczędności z nowego harmonogramu. W pozostałych dniach
+sprawdzamy salda zamknięcia. Prognoza nie rozstrzyga kolejności operacji
+w ciągu dnia ani dostępności pieniędzy na konkretnym koncie.
+
+Od najniższego salda od otwarcia dnia nadpłaty do końca okresu odejmujemy
+bufor i podaną prowizję. Limit mieści się między zerem a kapitałem.
+Jeśli już wcześniej brakowało środków na bufor, limit wynosi zero.
+Pierwsze naruszenie i największy niedobór dotyczą całego okresu.
+Nie pokazujemy limitu dla dat spoza okresu, niepełnej prognozy,
+pominiętych zobowiązań ani kwot poza zakresem.
+
+Testy w `test_overpayment_liquidity.py` obejmują m.in. przejściowy niedobór
+przed wpływem i koszt prowizji. Test dwóch właścicieli w `test_cashflow.py`
+wymaga syntetycznej bazy. Playwright sprawdza formularz z odpowiedziami
+symulowanego API.

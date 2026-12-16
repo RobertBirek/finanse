@@ -9,7 +9,20 @@ export type Scenario = {
   savings: number;
   after_change: number | null;
 };
+export type Liquidity = { next_payday: string } & (
+  | { reason: "outside_cycle" | "excluded" | "incomplete" | "out_of_range" }
+  | {
+      limit_pln: number;
+      minimum_pln: number;
+      minimum_date: string;
+      before_payday_pln: number;
+      reserve_gap_pln: number;
+      first_breach: string | null;
+    }
+);
+
 export type Comparison = {
+  liquidity?: Liquidity;
   as_of: string;
   baseline: Scenario;
   lower: Scenario;
@@ -20,6 +33,7 @@ export async function previewOverpayment(
   input: {
     as_of: string;
     principal: number;
+    reserve?: number;
     months: number;
     rate_bps: number;
     extra: number;
@@ -29,8 +43,9 @@ export async function previewOverpayment(
   },
   signal: AbortSignal,
 ) {
+  const mode = input.reserve === undefined ? "preview" : "liquidity";
   return (
-    await api.post<Comparison>("/finance/loans/overpayment/preview", input, {
+    await api.post<Comparison>(`/finance/loans/overpayment/${mode}`, input, {
       signal,
     })
   ).data;

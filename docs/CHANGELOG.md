@@ -2,6 +2,13 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-16 — Płynność po nadpłacie
+
+### Added
+
+- Opcjonalny bufor w symulatorze nadpłaty. Wynik pokazuje limit z prowizją,
+  najniższe saldo, ewentualny niedobór i saldo przed wypłatą.
+
 ## [Nie wydano] — 2026-12-01 — Audyt zależności frontendu
 
 ### Fixed
