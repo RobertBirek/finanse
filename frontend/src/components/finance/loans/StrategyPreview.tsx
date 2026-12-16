@@ -1,3 +1,4 @@
+import { TermFields } from "./TermFields";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LoanDetail } from "../../../api/loans";
 import { parsePlnToGrosze } from "../../../api/financeHelpers";
@@ -32,6 +33,7 @@ function sources(loans: LoanDetail[], month: string) {
               opt.due_date,
             ]),
             id: loan.id,
+            revision: loan.active_schedule_revision_id!,
             name: loan.name,
             option: opt,
           }))
@@ -74,6 +76,9 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     const budget = parsePlnToGrosze(read("budget"), true);
     if (budget === null || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
       return setError("Sprawdź miesiąc i budżet.");
+    const reserve = parsePlnToGrosze(read("reserve"), true);
+    if (read("reserve") && reserve === null)
+      return setError("Sprawdź kwotę bufora.");
     const ids = selected.flatMap((s) => (s ? [s.id] : []));
     if (new Set(ids).size !== ids.length)
       return setError("Każdy kredyt z harmonogramu wybierz tylko raz.");
@@ -109,7 +114,12 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     setPending(true);
     try {
       const plans = await previewStrategies(
-        { start_month: month, budget, loans: debts },
+        {
+          start_month: month,
+          budget,
+          loans: debts,
+          ...(reserve === null ? {} : { reserve }),
+        },
         controller.signal,
       );
       if (!controller.signal.aborted) setResult({ plans, names });
@@ -169,10 +179,21 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
           </label>
         </div>
         <p>
-          Wybierz miesiąc wspólny dla wszystkich kredytów. Pierwsze raty
-          symulacji przypadają w kolejnym miesiącu. Wpisz budżet po odłożeniu
-          bufora na życie. Ten model nie sprawdza sald kont ani płynności do
-          wypłaty.
+          Wybierz wspólny miesiąc po opłaceniu rat. Symulacja zaczyna się w
+          kolejnym miesiącu.
+        </p>
+        <label className="block">
+          Bufor przy odkładaniu na nadpłaty (zł, opcjonalnie)
+          <input
+            name="reserve"
+            className="input mt-1 block w-full sm:max-w-xs"
+            inputMode="decimal"
+          />
+        </label>
+        <p>
+          Wpisz bufor lub 0, aby sprawdzić, czy możesz dziś odłożyć nadpłaty z
+          pierwszego miesiąca wraz z prowizjami. Prognoza obejmuje konta
+          budżetowe do najbliższej wypłaty. Puste pole pomija odczyt budżetu.
         </p>
         {rows.map(({ id, source }, i) => {
           const current = selected[i];
@@ -251,27 +272,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
                     className="input mt-1 w-full"
                   />
                 </label>
-                <label>
-                  Stopa roczna (%)
-                  <input
-                    key={"r" + source}
-                    name={"rate" + id}
-                    required
-                    inputMode="decimal"
-                    className="input mt-1 w-full"
-                  />
-                </label>
-                <label>
-                  Prowizja od każdej nadpłaty (zł)
-                  <input
-                    key={"f" + source}
-                    name={"fee" + id}
-                    required
-                    inputMode="decimal"
-                    placeholder="0 jeśli brak"
-                    className="input mt-1 w-full"
-                  />
-                </label>
+                <TermFields key={source} source={current} suffix={String(id)} />
               </div>
               {rows.length > 2 && (
                 <button
@@ -308,7 +309,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
         {selected.some(Boolean) && (
           <label key={JSON.stringify(rows)} className="block">
             <input type="checkbox" required /> Potwierdzam terminową spłatę do
-            wskazanych rat w harmonogramach.
+            wskazanych rat w harmonogramach i sprawdzenie stóp oraz prowizji.
           </label>
         )}
         {stale && (

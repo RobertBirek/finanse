@@ -2,7 +2,16 @@
 
 Wszystkie istotne zmiany w projekcie.
 
-## [Nie wydano] — 2026-12-16 — Strategie spłaty
+## [Nie wydano] — 2026-12-16 — Warunki z harmonogramu
+
+### Added
+
+- Podpowiedzi stałej stopy rocznej i kwotowej prowizji z aktywnego PDF
+  w symulatorze nadpłaty i porównaniu strategii.
+- Opcjonalna kontrola bufora do wypłaty przy odkładaniu środków na
+  nadpłaty z pierwszego miesiąca.
+
+## [4aaee90] — 2026-12-16 — Strategie spłaty
 
 ### Added
 

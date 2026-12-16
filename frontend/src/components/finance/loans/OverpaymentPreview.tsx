@@ -1,3 +1,4 @@
+import { TermFields, type ScheduleSource } from "./TermFields";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   previewOverpayment,
@@ -119,6 +120,11 @@ export function OverpaymentPreview({ loan }: { loan?: LoanDetail }) {
       <PreviewForm
         key={selected?.key ?? "manual"}
         option={selected?.option}
+        source={
+          selected && loan?.active_schedule_revision_id
+            ? { id: loan.id, revision: loan.active_schedule_revision_id }
+            : undefined
+        }
         onReset={() => setChoice("")}
       />
     </details>
@@ -127,9 +133,11 @@ export function OverpaymentPreview({ loan }: { loan?: LoanDetail }) {
 
 function PreviewForm({
   option,
+  source,
   onReset,
 }: {
   option?: OverpaymentOption;
+  source?: ScheduleSource;
   onReset: () => void;
 }) {
   const [result, setResult] = useState<Comparison>();
@@ -269,29 +277,12 @@ function PreviewForm({
               className="input mt-1 w-full"
             />
           </label>
-          <label>
-            Oprocentowanie roczne (%)
-            <input
-              required
-              name="rate"
-              inputMode="decimal"
-              className="input mt-1 w-full"
-            />
-          </label>
+          <TermFields source={source} />
           <label>
             Nadpłata (zł)
             <input
               required
               name="extra"
-              inputMode="decimal"
-              className="input mt-1 w-full"
-            />
-          </label>
-          <label>
-            Prowizja (zł, wpisz 0 przy braku)
-            <input
-              required
-              name="fee"
               inputMode="decimal"
               className="input mt-1 w-full"
             />
@@ -342,7 +333,7 @@ function PreviewForm({
             <input type="checkbox" className="mt-1" required />
             Przyjmuję planowany kapitał po racie {option.bank_number} i zakładam
             terminową spłatę wszystkich rat do tego dnia. To wartość z
-            harmonogramu, która wymaga potwierdzenia w banku.
+            harmonogramu. Potwierdzam sprawdzenie stopy i prowizji.
           </label>
         )}
         <div className="my-3 flex flex-wrap gap-2">

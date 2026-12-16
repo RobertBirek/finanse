@@ -1,3 +1,4 @@
+import { formatCalendarDate } from "../../../lib/date";
 import type { Outcome, Strategies } from "../../../api/repaymentStrategy";
 import { formatPLN } from "../../../lib/format";
 
@@ -8,10 +9,12 @@ function Result({
   value,
   names,
   baseline,
+  gap,
 }: {
   value: Outcome;
   names: string[];
   baseline: boolean;
+  gap?: number | null;
 }) {
   if ("missing" in value)
     return (
@@ -38,6 +41,19 @@ function Result({
               {money(Math.abs(value.savings))}
             </>
           )}
+        </p>
+      )}
+      {!baseline && (
+        <p>
+          Nadpłaty z prowizjami w pierwszym miesiącu ·{" "}
+          {money(value.first_month_extra_with_fees)}
+        </p>
+      )}
+      {gap != null && (
+        <p className="mt-2 font-semibold">
+          {gap > 0
+            ? "Do zachowania bufora zabraknie " + money(gap) + "."
+            : "Odłożenie tej kwoty zachowuje bufor."}
         </p>
       )}
       <dl className="my-3">
@@ -87,6 +103,17 @@ export function StrategyResults({
       aria-label="Wyniki porównania"
       className="mt-4 grid gap-3 text-sm lg:grid-cols-3"
     >
+      {plans.funding && (
+        <p className="col-span-full">
+          {plans.funding.available === null
+            ? "Prognoza jest niepełna lub pomija zobowiązania. Nie można ocenić bufora."
+            : "Do wypłaty " +
+              formatCalendarDate(plans.funding.next_payday) +
+              " możesz dziś odłożyć do " +
+              money(plans.funding.available) +
+              ". Uwzględniamy raty z prognozy tylko raz. To nie jest prognoza na cały okres spłaty."}
+        </p>
+      )}
       {(["baseline", "avalanche", "snowball"] as const).map((key) => (
         <article
           key={key}
@@ -94,6 +121,13 @@ export function StrategyResults({
         >
           <h4 className="text-base font-semibold">{labels[key]}</h4>
           <Result
+            gap={
+              key === "baseline"
+                ? undefined
+                : plans.funding?.[
+                    key === "avalanche" ? "avalanche_gap" : "snowball_gap"
+                  ]
+            }
             value={plans[key]}
             names={names}
             baseline={key === "baseline"}

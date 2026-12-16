@@ -136,3 +136,47 @@ Zmiana `backend/app/config.py` wymaga sprawdzenia zakresu przed wydaniem.
 Testy `test_repayment_strategy.py` obejmują bilans kosztów, miesięczny budżet,
 prowizje, zaokrąglenia, remis, zmianę roku i kontrolę dostępu.
 `repayment-strategy.spec.ts` sprawdza przepływ z danymi syntetycznymi.
+
+## P6 · Warunki z aktywnego harmonogramu i bufor strategii
+
+Po wyborze raty P3 i P5 pobierają podpowiedzi dla wskazanej umowy
+i aktywnej wersji harmonogramu. Odczyt działa również dla wcześniejszych
+importów bez ponownego przesyłania pliku. Dotyczy wyłącznie powiązanego
+tekstowego PDF z obsługiwanego importu harmonogramu w PLN. Osobne umowy,
+aneksy, skany i pozostałe pliki użytkownika pozostają poza tym odczytem.
+
+### Pochodzenie i ograniczenia
+
+- Endpoint `GET /api/finance/loans/{loan_id}/schedule/{revision_id}/terms`
+  sprawdza właściciela, aktywną wersję, status źródła i rewizję importu.
+  Używa istniejącego odczytu oryginału z kontrolą sumy oraz limitami PDF.
+  Ponownie sprawdza wersję po odczycie. Nowszy odczyt źródła lub niezgodna
+  wersja blokuje automatyczne podpowiedzi. Brak pliku pozwala wpisać
+  parametry ręcznie.
+- Parser przyjmuje wybrane jednoznaczne etykiety stałej stopy rocznej
+  i kwotowej prowizji za nadpłatę w PLN. Wartość zero musi wystąpić
+  w dokumencie. Nie wyprowadza stopy z RRSO ani z proporcji odsetek do
+  kapitału. Sprzeczne wartości, zmienna stopa, prowizja procentowa
+  i rozpoznane ograniczenia okresowe pozostawiają właściwe pole puste.
+- Data obowiązywania pochodzi z aktywnego planu. Sam status wersji
+  w aplikacji nie potwierdza aktualności warunków w banku. Rozpoznanie
+  etykiet nie analizuje wszystkich zastrzeżeń umownych. Przed symulacją
+  użytkownik sprawdza wartości, może je zmienić i potwierdza założenia.
+- API zwraca jedynie podpowiedzi, datę i stan odczytu z nagłówkiem
+  `Cache-Control: no-store`. Tekst PDF pozostaje w backendzie.
+  Odczyt nie zmienia oryginału, aktywnej wersji, rat ani księgi.
+
+### Płynność do wypłaty
+
+Puste pole bufora pozostawia dotychczasowe porównanie bez odczytu kont.
+Po wpisaniu kwoty, również zera, `POST /api/finance/loans/strategies/liquidity`
+pobiera prognozę dla zalogowanego użytkownika. Przy pełnym pokryciu okresu
+pokazuje, czy można dziś odłożyć sumę nadpłat i ich prowizji z pierwszego
+miesiąca danej strategii. Uwzględnia najniższe saldo do wypłaty, łącznie
+z otwarciem bieżącego dnia. Raty obowiązkowe pozostają w prognozie
+i nie są ponownie odejmowane.
+
+Niedobór to dodatnia część różnicy między sumą bufora i odkładanej kwoty
+a minimalnym saldem. Przy niepełnym okresie lub wyłączonych zobowiązaniach
+ocena jest niedostępna. To test odłożenia środków dzisiaj, bez rezerwacji
+pieniędzy i bez prognozowania płynności przez cały czas spłaty.

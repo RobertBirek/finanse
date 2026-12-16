@@ -4,10 +4,14 @@ import { loanFixtures } from "./loan-fixtures";
 test("portfolio priorities, isolation and shortfall", async ({ page }) => {
   const api = await loanFixtures(page, { importedSchedule: true });
   let hits = 0;
-  await page.route("**/api/finance/loans/strategies/preview", async (route) => {
+  await page.route("**/api/finance/loans/strategies/*", async (route) => {
     const body = route.request().postDataJSON();
     hits++;
+    expect(route.request().url()).toMatch(
+      hits === 1 ? /strategies\/liquidity$/ : /strategies\/preview$/,
+    );
     expect(body).toEqual({
+      ...(hits === 1 ? { reserve: 20000 } : {}),
       start_month: "2030-01",
       budget: hits === 1 ? 150000 : 0,
       loans: [
@@ -20,6 +24,12 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
       json:
         hits === 1
           ? {
+              funding: {
+                available: 30000,
+                next_payday: "2030-01-10",
+                avalanche_gap: 13011,
+                snowball_gap: 13011,
+              },
               baseline: {
                 end_month: "2031-01",
                 interest: 43862,
@@ -30,6 +40,7 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
                   { loan: 1, month: "2030-11" },
                   { loan: 0, month: "2031-01" },
                 ],
+                first_month_extra_with_fees: 0,
                 first_extra: null,
               },
               avalanche: {
@@ -42,6 +53,7 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
                   { loan: 0, month: "2030-09" },
                   { loan: 1, month: "2030-10" },
                 ],
+                first_month_extra_with_fees: 43011,
                 first_extra: 0,
               },
               snowball: {
@@ -54,6 +66,7 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
                   { loan: 1, month: "2030-05" },
                   { loan: 0, month: "2030-10" },
                 ],
+                first_month_extra_with_fees: 43011,
                 first_extra: 1,
               },
             }
@@ -70,6 +83,8 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
   await panel.getByLabel("Miesiąc ostatniej").fill("2030-01");
   const budget = panel.getByLabel("Budżet miesięczny");
   await budget.fill("1500");
+  const buffer = panel.getByLabel("Bufor przy odkładaniu");
+  await buffer.fill("200");
   const first = panel.getByRole("group", { name: "Kredyt 1" });
   const second = panel.getByRole("group", { name: "Kredyt 2" });
   await first.getByRole("combobox").selectOption({ index: 1 });
@@ -78,8 +93,8 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
     "disabled",
     true,
   );
-  await first.getByLabel("Stopa roczna").fill("8");
-  await first.getByLabel("Prowizja").fill("0");
+  await expect(first.getByLabel("Stopa roczna")).toHaveValue("8,00");
+  await expect(first.getByLabel("Prowizja")).toHaveValue("0,00");
   await second.getByLabel("Nazwa").fill("Raty");
   await second.getByLabel("Kapitał po racie").fill("2000");
   await second.getByLabel("Pozostałe raty").fill("10");
@@ -99,6 +114,11 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+  await expect(
+    result.getByText(/Do zachowania bufora zabraknie 130,11/),
+  ).toHaveCount(2);
+  await buffer.clear();
+  await expect(result).toHaveCount(0);
   await budget.fill("0");
   await expect(result).toHaveCount(0);
   await submit.click();
