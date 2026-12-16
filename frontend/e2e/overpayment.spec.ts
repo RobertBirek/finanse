@@ -89,3 +89,59 @@ for (const theme of ["light", "dark"]) {
     api.assertLoanClean();
   });
 }
+
+test("uses a confirmed bank plan without sending the loan identity", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, { importedSchedule: true });
+  let hits = 0;
+  await page.route(
+    "**/api/finance/loans/overpayment/preview",
+    async (route) => {
+      hits++;
+      expect(route.request().postDataJSON()).toEqual({
+        as_of: "2030-01-31",
+        principal: 1000003,
+        months: 12,
+        rate_bps: 800,
+        extra: 50000,
+        fee: 0,
+        change_after: null,
+        new_rate_bps: null,
+      });
+      await route.fulfill({ status: 422, json: { detail: "synthetic error" } });
+    },
+  );
+  await page.goto("/finances/loans");
+  await page.getByText("Symulator nadpłaty", { exact: true }).click();
+  const source = page.getByRole("combobox", { name: /Źródło danych/ });
+  await source.selectOption({ index: 1 });
+  const principal = page.getByLabel("Pozostały kapitał (zł)");
+  await expect(principal).toHaveValue("10000,03");
+  await expect(principal).not.toBeEditable();
+  await expect(page.getByLabel("Dzień nadpłaty")).toHaveValue("2030-01-31");
+  await expect(page.getByLabel("Pozostałe raty")).toHaveValue("12");
+  await page.getByLabel("Oprocentowanie roczne (%)").fill("8");
+  await page.getByLabel("Nadpłata (zł)").fill("500");
+  await page.getByLabel("Prowizja (zł", { exact: false }).fill("0");
+  const compare = page.getByRole("button", { name: "Porównaj warianty" });
+  await compare.click();
+  expect(hits).toBe(0);
+  const confirm = page.getByRole("checkbox", {
+    name: /Przyjmuję planowany kapitał/,
+  });
+  await confirm.check();
+  await compare.click();
+  await expect(page.getByText(/Nie udało się obliczyć/)).toBeVisible();
+  expect(hits).toBe(1);
+  await source.selectOption({ index: 2 });
+  await expect(confirm).not.toBeChecked();
+  await expect(principal).toHaveValue("9100,03");
+  await expect(page.getByLabel("Pozostałe raty")).toHaveValue("11");
+  await expect(page.getByText(/Nie udało się obliczyć/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Wyczyść", exact: true }).click();
+  await expect(principal).toHaveValue("");
+  await expect(principal).toBeEditable();
+  expect(api.loanMutations).toEqual([]);
+  api.assertLoanClean();
+});

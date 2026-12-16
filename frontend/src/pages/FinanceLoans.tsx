@@ -164,6 +164,12 @@ export function FinanceLoans() {
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 30);
   const horizonDate = localDateIso(horizon);
+  const selectedDetail =
+    selected?.kind === "loan"
+      ? activeLoanDetails.find(
+          (query) => query.data?.id === selected.id && !query.isError,
+        )?.data
+      : undefined;
   const upcoming = activeLoanDetails
     .flatMap(({ data }) =>
       data
@@ -211,7 +217,7 @@ export function FinanceLoans() {
           </Link>
         }
       />
-      <OverpaymentPreview />
+      <OverpaymentPreview loan={selectedDetail} />
       <section className="card mt-4" aria-label="Nadchodzące raty">
         <h2 className="text-lg font-semibold text-white">
           Nadchodzące raty (30 dni)

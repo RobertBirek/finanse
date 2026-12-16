@@ -52,3 +52,25 @@ Nie zastępuje harmonogramu ani wyceny wcześniejszej spłaty z banku.
   błędną kwotę, porównanie, zmianę danych i reset.
 - Pozostaje odbiór z pełną sesją oraz porównanie z aktualną kalkulacją banku
   dla konkretnej daty. Wyników testów nie należy odnosić do stanu portfela.
+
+## Uzupełnianie danych z aktywnego importu
+
+Po wybraniu aktywnej umowy w widoku kredytów można wskazać ratę w polu
+„Źródło danych”. Szczegóły umowy zawierają teraz `overpayment_options`.
+Backend korzysta z już pobranych pozycji aktywnej wersji harmonogramu.
+Sprawdza właściciela, umowę, wersję, pochodzenie wiersza oraz zgodność
+każdego salda z sumą późniejszych części kapitałowych. Wymaga kolejnych
+numerów i miesięcy. Brak salda, nieciągłość, częściowa spłata lub przyszła
+rata oznaczona jako opłacona pozostawiają użytkownikowi tryb ręczny.
+
+Data startu przypada dziś lub później. Ostatniej raty nie można wybrać,
+bo po pełnej spłacie nie ma już kapitału do nadpłaty. Wartości po wskazanej
+racie są planowane przy założeniu terminowej spłaty do tego dnia.
+Użytkownik potwierdza to założenie i podaje stopę, prowizję oraz nadpłatę.
+Zmiana źródła czyści dane, potwierdzenie i wynik. Do obliczeń trafiają
+wyłącznie parametry scenariusza, bez identyfikatora umowy lub dokumentu.
+
+Testy w `test_overpayment_options.py` obejmują granicę roku, składniki
+rat, niespójny plan i obcego właściciela. Test w `test_activation.py`
+wymaga syntetycznej bazy i sprawdza odczyt po aktywacji importu. W testach
+przeglądarkowych źródłem danych jest syntetyczna odpowiedź API.
