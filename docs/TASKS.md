@@ -2,10 +2,16 @@
 
 Backlog zadań ze statusami.
 
+## P6 — Warunki kredytów i bufor strategii — 2026-12-16
+
+- [x] Odczytać podpowiedzi z aktywnego harmonogramu w obu symulatorach.
+- [x] Uwzględnić prowizje pierwszego miesiąca przy sprawdzaniu bufora.
+- [ ] Potwierdzić na PostgreSQL w CI dostęp wyłącznie do właściwej wersji i właściciela.
+
 ## P5 — Strategie spłaty — 2026-12-16
 
 - [x] Porównać trzy warianty przy wspólnym budżecie i wskazać pierwszy niedobór.
-- [ ] Zweryfikować zakres wydania i wyniki CI przed wdrożeniem.
+- [x] Zweryfikować zakres wydania i wyniki CI przed wdrożeniem.
 
 ## P4 — Płynność po nadpłacie — 2026-12-16
 

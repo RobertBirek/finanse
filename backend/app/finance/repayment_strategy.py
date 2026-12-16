@@ -41,6 +41,7 @@ class Completed(BaseModel):
     total: Amount
     savings: int | None = None
     payoff: list[Payoff]
+    first_month_extra_with_fees: Amount
     first_extra: int | None
 
 
@@ -64,6 +65,7 @@ def _simulate(
     interest = fees = 0
     payoff: list[Payoff] = []
     first_extra = None
+    first_month_extra = 0
     for step in range(1, max(loan.months for loan in loans) + 1):
         month = _month(data.start_month, step)
         available = data.budget
@@ -94,6 +96,8 @@ def _simulate(
                 if first_extra is None:
                     first_extra = i
                 balances[i] -= extra
+                if step == 1:
+                    first_month_extra += extra + fee
                 fees += fee
                 available -= extra + fee
                 if not balances[i]:
@@ -106,6 +110,7 @@ def _simulate(
                 total=sum(loan.principal for loan in loans) + interest + fees,
                 payoff=payoff,
                 first_extra=first_extra,
+                first_month_extra_with_fees=first_month_extra,
             )
     raise ValueError("Unpaid balance after maturity")
 

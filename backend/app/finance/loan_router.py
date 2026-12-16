@@ -24,6 +24,7 @@ from app.finance.loan_schemas import (
     LoanResponse,
     LoanUpdate,
 )
+from app.finance.loan_terms import Terms, schedule_terms
 from app.finance.overpayment import Assumptions, Comparison, compare
 from app.finance.overpayment_liquidity import (
     LiquidityComparison,
@@ -31,6 +32,7 @@ from app.finance.overpayment_liquidity import (
     assess_liquidity,
 )
 from app.finance.repayment_strategy import Portfolio, Strategies, compare_strategies
+from app.finance.strategy_liquidity import FundedStrategies, FundingRequest, funding_check
 from app.identity.models import User
 from app.identity.router import get_current_user
 
@@ -251,8 +253,40 @@ async def preview_overpayment_liquidity(
 
 @router.post("/strategies/preview", dependencies=[Depends(get_current_user)])
 def preview_strategies(data: Portfolio, response: Response) -> Strategies:
+    return _strategies(data, response)
+
+
+def _strategies(data: Portfolio, response: Response) -> Strategies:
     response.headers["Cache-Control"] = "no-store"
     try:
         return compare_strategies(data)
     except ValueError as error:
         raise HTTPException(422, "Sprawdź zakres dat, kwoty i oprocentowanie.") from error
+
+
+@router.get("/{loan_id}/schedule/{revision_id}/terms")
+async def read_schedule_terms(
+    loan_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Terms:
+    response.headers["Cache-Control"] = "no-store"
+    return await schedule_terms(db, current_user.id, loan_id, revision_id)
+
+
+@router.post("/strategies/liquidity")
+async def preview_strategy_liquidity(
+    data: FundingRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> FundedStrategies:
+    plans = _strategies(data, response)
+    forecast = await get_cashflow_forecast(db, current_user.id, today=_local_today())
+    try:
+        funding = funding_check(plans, forecast, data.reserve)
+    except ValueError as error:
+        raise HTTPException(422, "Kwoty przekraczają obsługiwany zakres.") from error
+    return FundedStrategies(**plans.model_dump(), funding=funding)

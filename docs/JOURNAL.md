@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-16 — P6 · Warunki z dokumentów i bufor strategii
+
+- Po wydaniu P5 z 4aaee90 dodano odczyt parametrów z wybranego źródła
+  bez zapisu i bez ponownego importowania dokumentu.
+- Stopa i prowizja pozostają do potwierdzenia przez użytkownika.
+  Test płynności dotyczy środków odkładanych dziś na pierwszy miesiąc.
+- Następny krok to sprawdzenie testu powiązania wersji i właściciela w CI.
+
 ## 2026-12-16 — P5 · Porównanie strategii spłaty
 
 - Po wydaniu P4 z a3002c4 dodano osobny symulator portfela. Wspólne

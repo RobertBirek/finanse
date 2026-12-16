@@ -156,6 +156,20 @@ export async function loanFixtures(
           : { json: [detail()] },
       );
     }
+    if (
+      path === `/api/finance/loans/${loanId}/schedule/schedule-1/terms` &&
+      method === "GET"
+    )
+      return route.fulfill({
+        json: {
+          status: "current",
+          effective_date: "2029-12-01",
+          rate_bps: 800,
+          fee: 0,
+          rate_conflict: false,
+          fee_conflict: false,
+        },
+      });
     if (path === `/api/finance/loans/${loanId}` && method === "GET")
       return route.fulfill(
         options.detailError

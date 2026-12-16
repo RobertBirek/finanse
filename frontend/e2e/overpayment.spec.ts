@@ -244,3 +244,48 @@ for (const theme of ["light", "dark"]) {
     },
   );
 }
+
+test("schedule terms are optional, scoped and invalidated on revision change", async ({
+  page,
+}) => {
+  const fixtures = await loanFixtures(page, { importedSchedule: true });
+  let calls = 0;
+  await page.route("**/api/finance/loans/*/schedule/*/terms", async (route) => {
+    calls++;
+    await route.fulfill({
+      json:
+        calls === 1
+          ? {
+              status: "current",
+              rate_bps: 725,
+              fee: null,
+              fee_conflict: true,
+              effective_date: "2029-12-01",
+            }
+          : { status: "stale" },
+    });
+  });
+  await page.goto("/finances/loans");
+  const panel = page
+    .locator("details")
+    .filter({ has: page.getByText("Symulator nadpłaty", { exact: true }) });
+  await panel.locator("summary").click();
+  expect(calls).toBe(0);
+  const source = panel.getByRole("combobox");
+  await source.selectOption({ index: 1 });
+  const rate = panel.getByLabel("Oprocentowanie roczne");
+  await expect(rate).toHaveValue("7,25");
+  await expect(panel.getByLabel("Prowizja")).toHaveValue("");
+  await expect(panel.getByRole("status")).toContainText(
+    "Prowizja niejednoznaczna",
+  );
+  await source.selectOption({ index: 2 });
+  await expect(panel.getByRole("status")).toContainText("nieaktualne");
+  await expect(rate).toHaveValue("");
+  await expect(rate).toBeDisabled();
+  await source.selectOption({ index: 0 });
+  await expect(rate).toBeEnabled();
+  await expect(rate).toHaveValue("");
+  expect(calls).toBe(2);
+  fixtures.assertLoanClean();
+});
