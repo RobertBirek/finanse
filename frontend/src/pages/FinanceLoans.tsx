@@ -1,3 +1,4 @@
+import { StrategyPreview } from "../components/finance/loans/StrategyPreview";
 import { OverpaymentPreview } from "../components/finance/loans/OverpaymentPreview";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -218,6 +219,11 @@ export function FinanceLoans() {
         }
       />
       <OverpaymentPreview loan={selectedDetail} />
+      <StrategyPreview
+        loans={activeLoanDetails.flatMap((q) =>
+          q.data && !q.isError ? [q.data] : [],
+        )}
+      />
       <section className="card mt-4" aria-label="Nadchodzące raty">
         <h2 className="text-lg font-semibold text-white">
           Nadchodzące raty (30 dni)

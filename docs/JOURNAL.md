@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-16 — P5 · Porównanie strategii spłaty
+
+- Po wydaniu P4 z a3002c4 dodano osobny symulator portfela. Wspólne
+  funkcje P3 i P5 obliczają ratę, kapitał i odsetki z dokładnością do grosza.
+- Parametry wybranych umów pochodzą z aktywnych harmonogramów lub formularza.
+  Kwota miesięczna jest deklaracją użytkownika. Symulacja nie zapisuje danych.
+- Kolejny krok to CI i kwalifikacja zmiany ustawień limitu liczby umów.
+
 ## 2026-12-16 — P4 · Płynność po nadpłacie
 
 - Dodano opcjonalną kontrolę bufora w prognozie. Nadpłata i prowizja

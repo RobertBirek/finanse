@@ -62,7 +62,7 @@ class Comparison(BaseModel):
     shorter: Scenario
 
 
-def _payment(balance: int, rate: int, months: int) -> int:
+def monthly_payment(balance: int, rate: int, months: int) -> int:
     with localcontext() as context:
         context.prec = 48
         r = Decimal(rate) / MONTHLY_DENOMINATOR
@@ -72,10 +72,18 @@ def _payment(balance: int, rate: int, months: int) -> int:
         return max(1, int(due.to_integral_value(rounding=ROUND_HALF_UP)))
 
 
+def installment_parts(balance: int, rate: int, payment: int, final: bool) -> tuple[int, int]:
+    charge = (balance * rate + MONTHLY_DENOMINATOR // 2) // MONTHLY_DENOMINATOR
+    principal = balance if final else min(balance, payment - charge)
+    if principal <= 0:
+        raise ValueError("Payment too small for cent precision")
+    return principal, charge
+
+
 def _plan(data: Assumptions, extra: int, months: int, fixed: int | None = None) -> Scenario:
     balance = data.principal - extra
     rate = data.rate_bps
-    payment = fixed if fixed is not None else _payment(balance, rate, months)
+    payment = fixed if fixed is not None else monthly_payment(balance, rate, months)
     interest = first = last = count = 0
     after_change = None
     while balance:
@@ -85,11 +93,8 @@ def _plan(data: Assumptions, extra: int, months: int, fixed: int | None = None) 
             and data.new_rate_bps != rate
         ):
             rate = data.new_rate_bps
-            payment = _payment(balance, rate, months - count)
-        charge = (balance * rate + MONTHLY_DENOMINATOR // 2) // MONTHLY_DENOMINATOR
-        principal = balance if count + 1 == months else min(balance, payment - charge)
-        if principal <= 0:
-            raise ValueError("Payment too small for cent precision")
+            payment = monthly_payment(balance, rate, months - count)
+        principal, charge = installment_parts(balance, rate, payment, count + 1 == months)
         last = principal + charge
         if not count:
             first = last

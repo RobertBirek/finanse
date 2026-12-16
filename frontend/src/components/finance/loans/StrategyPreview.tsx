@@ -1,0 +1,334 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { LoanDetail } from "../../../api/loans";
+import { parsePlnToGrosze } from "../../../api/financeHelpers";
+import {
+  previewStrategies,
+  type Strategies,
+  type Debt,
+} from "../../../api/repaymentStrategy";
+import { localTodayIso, formatCalendarDate } from "../../../lib/date";
+import { StrategyResults } from "./StrategyResults";
+
+type Row = { id: number; source: string };
+const initial: Row[] = [
+  { id: 1, source: "" },
+  { id: 2, source: "" },
+];
+
+function sources(loans: LoanDetail[], month: string) {
+  return loans.flatMap((loan) =>
+    loan.is_active &&
+    loan.active_schedule_revision_id &&
+    loan.currency === "PLN"
+      ? (loan.overpayment_options ?? [])
+          .filter((opt) => opt.due_date.slice(0, 7) === month)
+          .map((opt) => ({
+            key: JSON.stringify([
+              loan.id,
+              loan.active_schedule_revision_id,
+              opt.bank_number,
+              opt.principal_pln,
+              opt.months,
+              opt.due_date,
+            ]),
+            id: loan.id,
+            name: loan.name,
+            option: opt,
+          }))
+      : [],
+  );
+}
+
+export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
+  const [month, setMonth] = useState(() => localTodayIso().slice(0, 7));
+  const [rows, setRows] = useState(initial);
+  const next = useRef(3);
+  const [resetKey, setResetKey] = useState(0);
+  const request = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{
+    plans: Strategies;
+    names: string[];
+  } | null>(null);
+  const available = sources(loans, month);
+  const selected = rows.map((row) =>
+    available.find((s) => s.key === row.source),
+  );
+  const stale = rows.some((row, i) => row.source && !selected[i]);
+  useEffect(() => () => request.current?.abort(), []);
+  function clear() {
+    request.current?.abort();
+    setPending(false);
+    setError("");
+    setResult(null);
+  }
+  useEffect(() => {
+    if (stale) clear();
+  }, [stale]);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    clear();
+    const form = new FormData(event.currentTarget);
+    const read = (name: string) => String(form.get(name) ?? "").trim();
+    const budget = parsePlnToGrosze(read("budget"), true);
+    if (budget === null || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+      return setError("Sprawdź miesiąc i budżet.");
+    const ids = selected.flatMap((s) => (s ? [s.id] : []));
+    if (new Set(ids).size !== ids.length)
+      return setError("Każdy kredyt z harmonogramu wybierz tylko raz.");
+    const debts: Debt[] = [];
+    const names: string[] = [];
+    for (const [i, row] of rows.entries()) {
+      const source = selected[i];
+      if (row.source && !source)
+        return setError("Wybierz aktualny harmonogram.");
+      const get = (field: string) => read(field + row.id);
+      const principal =
+        source?.option.principal_pln ?? parsePlnToGrosze(get("principal"));
+      const months = source?.option.months ?? Number(get("months"));
+      const rate_bps = parsePlnToGrosze(get("rate"), true);
+      const fee = parsePlnToGrosze(get("fee"), true);
+      if (
+        !principal ||
+        !Number.isSafeInteger(months) ||
+        months < 1 ||
+        rate_bps === null ||
+        fee === null
+      )
+        return setError(
+          "Sprawdź kwoty, liczbę rat i oprocentowanie w pozycji " +
+            (i + 1) +
+            ".",
+        );
+      debts.push({ principal, months, rate_bps, fee });
+      names.push(source?.name || get("name") || "Kredyt " + (i + 1));
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    try {
+      const plans = await previewStrategies(
+        { start_month: month, budget, loans: debts },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setResult({ plans, names });
+    } catch {
+      if (!controller.signal.aborted)
+        setError(
+          "Nie udało się porównać strategii. Sprawdź kwoty, okresy i liczbę umów.",
+        );
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+  return (
+    <details className="card mt-4">
+      <summary className="cursor-pointer font-semibold">
+        Porównaj strategie spłaty
+      </summary>
+      <p className="my-3 text-sm">
+        Lawina kieruje nadwyżkę na najwyższe oprocentowanie, a śnieżna kula na
+        najmniejszy pozostały kapitał. Porównaj je ze spłatą bez nadpłat.
+      </p>
+      <form
+        key={resetKey}
+        onReset={() => {
+          clear();
+          setMonth(localTodayIso().slice(0, 7));
+          setRows(initial);
+          setResetKey((key) => key + 1);
+        }}
+        onSubmit={submit}
+        onChange={clear}
+        autoComplete="off"
+        className="space-y-4 text-sm"
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label>
+            Miesiąc ostatniej opłaconej raty
+            <input
+              type="month"
+              required
+              className="input mt-1 w-full"
+              value={month}
+              onChange={(e) => {
+                setMonth(e.target.value);
+                setRows(rows.map((r) => ({ ...r, source: "" })));
+              }}
+            />
+          </label>
+          <label>
+            Budżet miesięczny na wszystkie raty i nadpłaty (zł)
+            <input
+              className="input mt-1 w-full"
+              required
+              inputMode="decimal"
+              name="budget"
+            />
+          </label>
+        </div>
+        <p>
+          Wybierz miesiąc wspólny dla wszystkich kredytów. Pierwsze raty
+          symulacji przypadają w kolejnym miesiącu. Wpisz budżet po odłożeniu
+          bufora na życie. Ten model nie sprawdza sald kont ani płynności do
+          wypłaty.
+        </p>
+        {rows.map(({ id, source }, i) => {
+          const current = selected[i];
+          return (
+            <fieldset
+              key={id}
+              className="min-w-0 rounded-xl border border-gray-600 p-3"
+            >
+              <legend className="px-1 font-semibold">Kredyt {i + 1}</legend>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="min-w-0 sm:col-span-2">
+                  Źródło kapitału
+                  <select
+                    value={source}
+                    className="input mt-1 w-full"
+                    onChange={(e) =>
+                      setRows(
+                        rows.map((row) =>
+                          row.id === id ? { id, source: e.target.value } : row,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">Wpisuję ręcznie</option>
+                    {source && !current && (
+                      <option value={source} disabled>
+                        Plan niedostępny
+                      </option>
+                    )}
+                    {available.map((s) => (
+                      <option
+                        key={s.key}
+                        value={s.key}
+                        disabled={selected.some(
+                          (other, j) => j !== i && other?.id === s.id,
+                        )}
+                      >
+                        {s.name} · po racie{" "}
+                        {formatCalendarDate(s.option.due_date)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!current && (
+                  <label className="sm:col-span-2">
+                    Nazwa (opcjonalnie)
+                    <input name={"name" + id} className="input mt-1 w-full" />
+                  </label>
+                )}
+                <label>
+                  Kapitał po racie (zł)
+                  <input
+                    key={"p" + source}
+                    name={"principal" + id}
+                    required
+                    inputMode="decimal"
+                    readOnly={!!current}
+                    defaultValue={
+                      current
+                        ? (current.option.principal_pln / 100).toFixed(2)
+                        : ""
+                    }
+                    className="input mt-1 w-full"
+                  />
+                </label>
+                <label>
+                  Pozostałe raty
+                  <input
+                    key={"m" + source}
+                    name={"months" + id}
+                    required
+                    type="number"
+                    min={1}
+                    readOnly={!!current}
+                    defaultValue={current?.option.months}
+                    className="input mt-1 w-full"
+                  />
+                </label>
+                <label>
+                  Stopa roczna (%)
+                  <input
+                    key={"r" + source}
+                    name={"rate" + id}
+                    required
+                    inputMode="decimal"
+                    className="input mt-1 w-full"
+                  />
+                </label>
+                <label>
+                  Prowizja od każdej nadpłaty (zł)
+                  <input
+                    key={"f" + source}
+                    name={"fee" + id}
+                    required
+                    inputMode="decimal"
+                    placeholder="0 jeśli brak"
+                    className="input mt-1 w-full"
+                  />
+                </label>
+              </div>
+              {rows.length > 2 && (
+                <button
+                  type="button"
+                  className="btn-secondary mt-3"
+                  onClick={() => {
+                    clear();
+                    setRows(rows.filter((r) => r.id !== id));
+                  }}
+                >
+                  Usuń kredyt {i + 1}
+                </button>
+              )}
+            </fieldset>
+          );
+        })}
+        <button
+          className="btn-secondary"
+          type="button"
+          onClick={() => {
+            clear();
+            setRows([...rows, { id: next.current++, source: "" }]);
+          }}
+        >
+          Dodaj kredyt
+        </button>
+        <p>
+          Równe raty w PLN, stała stopa, miesiące 30/360. Po wymaganych ratach
+          nadpłata skraca okres. Prowizja jest stała za każdą nadpłatę. Gdy
+          nadwyżka nie przekracza prowizji wybranego kredytu, pozostaje
+          niewykorzystana. Nie przenosimy jej na kolejny miesiąc. Przy remisie
+          decyduje kolejność na liście. Dane służą tylko do obliczeń.
+        </p>
+        {selected.some(Boolean) && (
+          <label key={JSON.stringify(rows)} className="block">
+            <input type="checkbox" required /> Potwierdzam terminową spłatę do
+            wskazanych rat w harmonogramach.
+          </label>
+        )}
+        {stale && (
+          <p role="alert">Harmonogram się zmienił. Wybierz źródło ponownie.</p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={pending || stale}
+        >
+          {pending ? "Obliczanie…" : "Porównaj spłaty"}
+        </button>
+        <button type="reset" className="btn-secondary ml-2">
+          Wyczyść porównanie
+        </button>
+      </form>
+      <div aria-live="polite">
+        {!stale && result && <StrategyResults {...result} />}
+      </div>
+    </details>
+  );
+}
