@@ -133,3 +133,46 @@ test("portfolio priorities, isolation and shortfall", async ({ page }) => {
   expect(hits).toBe(2);
   api.assertLoanClean();
 });
+
+test("agreement hints stay in the selected strategy row", async ({ page }) => {
+  const fixtures = await loanFixtures(page, { importedSchedule: true });
+  await page.route("**/api/documents?**", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "agreement",
+          original_name: "agreement.pdf",
+          mime_type: "application/pdf",
+          created_at: "2026-01-02T00:00:00Z",
+          status: "done",
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/finance/loans/documents/agreement/terms", (route) =>
+    route.fulfill({
+      json: { status: "current", rate_bps: 625, fee: null, fee_conflict: true },
+    }),
+  );
+  await page.goto("/finances/loans");
+  const panel = page
+    .locator("details")
+    .filter({ hasText: "Porównaj strategie spłaty" });
+  await panel.locator("summary").click();
+  await panel.getByLabel("Miesiąc ostatniej").fill("2030-01");
+  const first = panel.getByRole("group", { name: "Kredyt 1" });
+  const second = panel.getByRole("group", { name: "Kredyt 2" });
+  await first.getByRole("combobox").selectOption({ index: 1 });
+  await expect(first.getByLabel("Stopa roczna")).toHaveValue("8,00");
+  await second.getByLabel("Stopa roczna").fill("3");
+  await first.getByText("Odczytaj umowę lub aneks").click();
+  const file = first.getByLabel("Umowa lub aneks");
+  await file.selectOption("agreement");
+  await expect(first.getByLabel("Stopa roczna")).toHaveValue("6,25");
+  await expect(first.getByLabel("Prowizja")).toHaveValue("");
+  await expect(second.getByLabel("Stopa roczna")).toHaveValue("3");
+  await file.selectOption("");
+  await expect(first.getByLabel("Stopa roczna")).toHaveValue("8,00");
+  await expect(first.getByLabel("Prowizja")).toHaveValue("0,00");
+  fixtures.assertLoanClean();
+});

@@ -113,3 +113,16 @@ async def test_terms_endpoint_scopes_request_and_disables_cache(
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["fee"] == 1550
         lookup.assert_awaited_once_with(db, user.id, loan, revision)
+
+        document_id = uuid4()
+        path = f"/loans/documents/{document_id}/terms"
+        read = AsyncMock(return_value=parse_terms((RATE, FEE), None))
+        monkeypatch.setattr(loan_router, "agreement_terms", read)
+        app.dependency_overrides[get_current_user] = deny
+        assert (await client.get(path)).status_code == 401
+        read.assert_not_awaited()
+        app.dependency_overrides[get_current_user] = lambda: user
+        response = await client.get(path)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["rate_bps"] == 725
+        read.assert_awaited_once_with(db, user.id, document_id)

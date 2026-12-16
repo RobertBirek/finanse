@@ -24,7 +24,7 @@ from app.finance.loan_schemas import (
     LoanResponse,
     LoanUpdate,
 )
-from app.finance.loan_terms import Terms, schedule_terms
+from app.finance.loan_terms import Terms, agreement_terms, schedule_terms
 from app.finance.overpayment import Assumptions, Comparison, compare
 from app.finance.overpayment_liquidity import (
     LiquidityComparison,
@@ -290,3 +290,14 @@ async def preview_strategy_liquidity(
     except ValueError as error:
         raise HTTPException(422, "Kwoty przekraczają obsługiwany zakres.") from error
     return FundedStrategies(**plans.model_dump(), funding=funding)
+
+
+@router.get("/documents/{document_id}/terms")
+async def read_agreement_terms(
+    document_id: uuid.UUID,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Terms:
+    response.headers["Cache-Control"] = "no-store"
+    return await agreement_terms(db, current_user.id, document_id)

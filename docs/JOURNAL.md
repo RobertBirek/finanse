@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## P7 · Warunki z wybranego PDF
+
+Po wydaniu P6 z b8c64ea dodano odczyt jednego dokumentu na żądanie.
+Wybór pozostaje w formularzu. Aplikacja nie rozstrzyga, który aneks obowiązuje.
+Szczegóły w audycie symulatora nadpłaty.
+
 ## 2026-12-16 — P6 · Warunki z dokumentów i bufor strategii
 
 - Po wydaniu P5 z 4aaee90 dodano odczyt parametrów z wybranego źródła

@@ -289,3 +289,57 @@ test("schedule terms are optional, scoped and invalidated on revision change", a
   expect(calls).toBe(2);
   fixtures.assertLoanClean();
 });
+
+test("selected agreement replaces both fields, ignores late replies and resets", async ({
+  page,
+}) => {
+  const fixtures = await loanFixtures(page, { importedSchedule: true });
+  const files = ["old", "new"].map((id) => ({
+    id,
+    original_name: id + ".pdf",
+    mime_type: "application/pdf",
+    created_at: "2026-01-02T00:00:00Z",
+    status: "done",
+  }));
+  await page.route("**/api/documents?**", (route) =>
+    route.fulfill({ json: files }),
+  );
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/finance/loans/documents/*/terms", async (route) => {
+    const old = route.request().url().includes("/old/");
+    if (old) await wait;
+    await route.fulfill({
+      json: {
+        status: "current",
+        rate_bps: old ? 500 : 725,
+        fee: old ? 200 : 0,
+      },
+    });
+  });
+  await page.goto("/finances/loans");
+  const panel = page
+    .locator("details")
+    .filter({ has: page.getByText("Symulator nadpłaty", { exact: true }) });
+  await panel.locator("summary").click();
+  const rate = panel.getByLabel("Oprocentowanie roczne");
+  await rate.fill("8");
+  await panel.getByText("Odczytaj umowę lub aneks").click();
+  const select = panel.getByLabel("Umowa lub aneks");
+  const started = page.waitForRequest("**/documents/old/terms");
+  await select.selectOption("old");
+  await started;
+  await expect(rate).toBeDisabled();
+  await select.selectOption("new");
+  await expect(rate).toHaveValue("7,25");
+  release();
+  await expect(panel.getByLabel("Prowizja")).toHaveValue("0,00");
+  await expect(panel.getByLabel(/Potwierdzam, że warunki/)).not.toBeChecked();
+  await expect(rate).toHaveValue("7,25");
+  await panel.getByRole("button", { name: "Wyczyść", exact: true }).click();
+  await expect(rate).toHaveValue("");
+  await expect(select).toHaveCount(0);
+  fixtures.assertLoanClean();
+});

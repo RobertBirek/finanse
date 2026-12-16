@@ -192,3 +192,23 @@ async def read_import_input(
     if document.archived_at is not None or batch.archived_at is not None:
         raise ImportError("source_archived", "Źródło lub import jest zarchiwizowany.")
     return await _parser_input(document)
+
+
+async def read_owned_pdf(
+    db: AsyncSession, owner: uuid.UUID, document_id: uuid.UUID
+) -> ParserInput | None:
+    """Verify an explicitly selected original without attaching it to an import."""
+    query = select(Document).where(
+        Document.id == document_id,
+        Document.user_id == owner,
+        Document.archived_at.is_(None),
+        Document.status == "done",
+        Document.mime_type == "application/pdf",
+    )
+    document = await db.scalar(query.execution_options(populate_existing=True))
+    if document is None:
+        return None
+    data = await _parser_input(document)
+    if await db.scalar(query.with_only_columns(Document.sha256_hash)) != data.sha256:
+        return None
+    return data

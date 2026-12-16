@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDocuments } from "../../../api/documents";
 import api from "../../../lib/api";
 import { formatCalendarDate } from "../../../lib/date";
 
@@ -19,15 +20,110 @@ export function TermFields({
   source?: ScheduleSource;
   suffix?: string;
 }) {
+  const schedule = useTerms(
+    source
+      ? `/finance/loans/${source.id}/schedule/${source.revision}/terms`
+      : undefined,
+  );
+  const [open, setOpen] = useState(false);
+  const [documentId, setDocumentId] = useState("");
+  return (
+    <>
+      <div className="col-span-full min-w-0">
+        {open ? (
+          <DocumentPicker value={documentId} onSelect={setDocumentId} />
+        ) : (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={schedule.pending || schedule.terms?.status === "stale"}
+            onClick={() => setOpen(true)}
+          >
+            Odczytaj umowę lub aneks
+          </button>
+        )}
+      </div>
+      <Fields
+        key={documentId}
+        documentId={documentId}
+        schedule={schedule}
+        hasSchedule={!!source}
+        suffix={suffix}
+      />
+    </>
+  );
+}
+
+function DocumentPicker({
+  value,
+  onSelect,
+}: {
+  value: string;
+  onSelect: (id: string) => void;
+}) {
+  const docs = useDocuments({ archived: false, status: "done" });
+  const files =
+    docs.data?.pages
+      .flatMap((page) => page.items)
+      .filter(
+        (file) => file.mime_type === "application/pdf" && !file.archived_at,
+      ) ?? [];
+  return (
+    <>
+      <p className="mb-2">
+        Wybierz aktualny dokument tego kredytu. Zmiana pliku zastępuje oba pola
+        poniżej. Warunki z różnych dokumentów nie są łączone.
+      </p>
+      <label>
+        Umowa lub aneks (tekstowy PDF)
+        <select
+          className="input mt-1 w-full"
+          value={value}
+          onChange={(event) => onSelect(event.target.value)}
+        >
+          <option value="">Bez osobnego dokumentu</option>
+          {value && !files.some((file) => file.id === value) && (
+            <option value={value} disabled>
+              Dokument poza listą. Wybierz ponownie.
+            </option>
+          )}
+          {files.map((file) => (
+            <option key={file.id} value={file.id}>
+              {file.original_name} ·{" "}
+              {formatCalendarDate(file.created_at.slice(0, 10))}
+            </option>
+          ))}
+        </select>
+      </label>
+      {docs.isError ? (
+        <p role="alert">Nie udało się pobrać dokumentów.</p>
+      ) : docs.isPending ? (
+        <p>Pobieranie dokumentów…</p>
+      ) : (
+        !files.length && <p>Brak gotowych plików PDF na pobranych stronach.</p>
+      )}
+      {docs.hasNextPage && (
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={docs.isFetchingNextPage}
+          onClick={() => void docs.fetchNextPage()}
+        >
+          Pokaż więcej dokumentów
+        </button>
+      )}
+    </>
+  );
+}
+
+function useTerms(url?: string) {
   const [terms, setTerms] = useState<Terms>();
   const [failed, setFailed] = useState(false);
-  const id = source?.id,
-    revision = source?.revision;
   useEffect(() => {
-    if (!id || !revision) return;
+    if (!url) return;
     const controller = new AbortController();
     api
-      .get<Terms>(`/finance/loans/${id}/schedule/${revision}/terms`, {
+      .get<Terms>(url, {
         signal: controller.signal,
       })
       .then(({ data }) => {
@@ -37,13 +133,32 @@ export function TermFields({
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [id, revision]);
+  }, [url]);
+  return { terms, pending: !!url && !terms && !failed };
+}
+
+function Fields({
+  documentId,
+  schedule,
+  suffix,
+  hasSchedule,
+}: {
+  documentId: string;
+  schedule: ReturnType<typeof useTerms>;
+  suffix: string;
+  hasSchedule: boolean;
+}) {
+  const document = useTerms(
+    documentId ? `/finance/loans/documents/${documentId}/terms` : undefined,
+  );
+  const { terms, pending } = documentId ? document : schedule;
   const current = terms?.status === "current" ? terms : undefined;
-  const pending = !!source && !terms && !failed;
   const decimal = (n?: number | null) =>
     n == null ? "" : (n / 100).toFixed(2).replace(".", ",");
   const notice = pending
-    ? "Odczyt warunków z harmonogramu…"
+    ? documentId
+      ? "Odczyt warunków z dokumentu…"
+      : "Odczyt warunków z harmonogramu…"
     : terms?.status === "stale"
       ? "Źródło jest nieaktualne. Odśwież harmonogram lub wybierz tryb ręczny."
       : !current
@@ -68,10 +183,16 @@ export function TermFields({
           ].join(" ");
   return (
     <>
-      {source && (
+      {(hasSchedule || documentId) && (
         <p role="status" className="col-span-full text-sm">
           {notice}
         </p>
+      )}
+      {documentId && current && (
+        <label className="col-span-full">
+          <input type="checkbox" required /> Potwierdzam, że warunki dotyczą
+          tego kredytu i uwzględniają aktualne aneksy.
+        </label>
       )}
       <label>
         {suffix ? "Stopa roczna (%)" : "Oprocentowanie roczne (%)"}

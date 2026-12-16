@@ -2,6 +2,12 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-16 — Warunki z umów i aneksów
+
+### Added
+
+- Oba symulatory mogą pobrać stopę roczną i prowizję z osobnego PDF wybranego z Dokumentów.
+
 ## [Nie wydano] — 2026-12-16 — Warunki z harmonogramu
 
 ### Added
