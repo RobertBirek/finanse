@@ -145,3 +145,99 @@ test("uses a confirmed bank plan without sending the loan identity", async ({
   expect(api.loanMutations).toEqual([]);
   api.assertLoanClean();
 });
+
+for (const theme of ["light", "dark"]) {
+  test(
+    "checks liquidity only with an explicit reserve " + theme,
+    async ({ page }) => {
+      const api = await loanFixtures(page);
+      const scenario = {
+        months: 1,
+        first: 100000,
+        after_change: null,
+        last: 100000,
+        interest: 0,
+        total: 100000,
+        savings: 0,
+      };
+      let hits = 0;
+      await page.route(
+        "**/api/finance/loans/overpayment/liquidity",
+        async (route) => {
+          const reserve = route.request().postDataJSON().reserve;
+          expect(reserve).toBe(hits++ === 0 ? 2000 : 0);
+          const reduced = {
+            ...scenario,
+            first: 96000,
+            last: 96000,
+            total: 100100,
+            savings: -100,
+          };
+          await route.fulfill({
+            json: {
+              as_of: "2026-12-29",
+              baseline: scenario,
+              lower: reduced,
+              shorter: reduced,
+              liquidity: reserve
+                ? {
+                    next_payday: "2027-01-01",
+                    limit_pln: 2900,
+                    minimum_pln: 900,
+                    minimum_date: "2026-12-30",
+                    before_payday_pln: 6900,
+                    reserve_gap_pln: 1100,
+                    first_breach: "2026-12-30",
+                  }
+                : { next_payday: "2027-01-01", reason: "excluded" },
+            },
+          });
+        },
+      );
+      await page.goto("/finances/loans");
+      const toggle = page.getByText("Symulator nadpłaty", { exact: true });
+      await toggle.click();
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      const panel = page.locator("details").filter({ has: toggle });
+      for (const [name, value] of Object.entries({
+        date: "2026-12-29",
+        principal: "1000",
+        months: "1",
+        rate: "0",
+        extra: "40",
+        fee: "1",
+        reserve: "-1",
+      })) {
+        await panel.locator('input[name="' + name + '"]').fill(value);
+      }
+      const reserve = panel.getByLabel(/Bufor do wypłaty/);
+      const submit = panel.getByText("Porównaj warianty");
+      await submit.click();
+      await expect(panel.getByRole("alert")).toBeVisible();
+      expect(hits).toBe(0);
+      await reserve.fill("20,00");
+      await submit.click();
+      const result = panel.getByRole("region", {
+        name: "Płynność po nadpłacie",
+      });
+      await expect(result.getByText("29,00 zł", { exact: true })).toBeVisible();
+      await expect(result.getByText("69,00 zł", { exact: true })).toBeVisible();
+      await expect(result).toContainText("zabraknie 11,00 zł");
+      expect(
+        await result.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+      await reserve.fill("0");
+      await expect(result).toHaveCount(0);
+      await submit.click();
+      await expect(result).toContainText("Nie można wyznaczyć limitu");
+      await expect(result.getByText("Limit nadpłaty z buforem")).toHaveCount(0);
+      await panel.getByText("Wyczyść").click();
+      await expect(result).toHaveCount(0);
+      expect(hits).toBe(2);
+      expect(api.loanMutations).toEqual([]);
+      api.assertLoanClean();
+    },
+  );
+}

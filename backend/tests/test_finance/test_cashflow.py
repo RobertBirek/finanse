@@ -1315,3 +1315,30 @@ async def test_comparison_respects_owner_and_preserves_saved_horizon(db_session,
         response = await client.get("/api/finance/cashflow/comparison")
         assert [row["closing_balance_pln"] for row in response.json()] == [0,0,0]
     assert await db_session.scalar(select(FinanceSettings).where(FinanceSettings.user_id == other)) is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_overpayment_preserves_forecast_and_uses_only_owner_accounts(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.finance import loan_router
+    from tests.test_finance.test_account_currency import client_for
+
+    monkeypatch.setattr(loan_router, "_local_today", lambda: date(2026, 1, 1))
+    owner, other = uuid.uuid4(), uuid.uuid4()
+    account = await create_account(db_session, owner, AccountCreate(name="Konto", type="checking"))
+    category = await create_category(db_session, owner, CategoryCreate(name="Czynsz", type="expense"))
+    await create_scheduled_item(db_session, owner, scheduled_item_data(account.id, category.id))
+    data = {
+        "as_of": "2026-01-02", "principal": 50000, "months": 5, "extra": 1000,
+        "fee": 100, "reserve": 500, "rate_bps": 800,
+    }
+    for user, closing in [(owner, -5100), (other, -1100)]:
+        before = await get_cashflow_forecast(db_session, user, today=date(2026, 1, 1))
+        async with client_for(db_session, user) as client:
+            response = await client.post("/api/finance/loans/overpayment/liquidity", json=data)
+            assert response.status_code == 200
+            assert response.json()["liquidity"]["before_payday_pln"] == closing
+        assert await get_cashflow_forecast(db_session, user, today=date(2026, 1, 1)) == before
+    assert await db_session.scalar(select(FinanceSettings).where(FinanceSettings.user_id == other)) is None

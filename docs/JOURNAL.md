@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-16 — P4 · Płynność po nadpłacie
+
+- Dodano opcjonalną kontrolę bufora w prognozie. Nadpłata i prowizja
+  obciążają saldo na początku dnia. Zachowano dotychczasowe raty.
+- Lokalnie przeszły 803 testy finansów, 815 testów frontendu, 10 scenariuszy
+  Playwright, lint, kontrola typów i build. Test z bazą czeka na CI.
+- Następny krok to przegląd i sprawdzenie na syntetycznej bazie w CI.
+
 ## 2026-12-01 — Odblokowanie audytu wydania transakcji cyklicznych
 
 - Druga próba CI `46516038455` zaliczyła backend, w tym testy PostgreSQL,

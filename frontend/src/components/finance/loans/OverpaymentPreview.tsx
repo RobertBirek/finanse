@@ -6,6 +6,7 @@ import {
 } from "../../../api/overpayment";
 import type { LoanDetail, OverpaymentOption } from "../../../api/loans";
 import { parsePlnToGrosze } from "../../../api/financeHelpers";
+import { LiquidityResult } from "./LiquidityResult";
 import { formatPLN } from "../../../lib/format";
 import { formatCalendarDate } from "../../../lib/date";
 
@@ -151,6 +152,13 @@ function PreviewForm({
     const extra = parsePlnToGrosze(read("extra"), true);
     const fee = parsePlnToGrosze(read("fee"), true);
     const rate = parsePlnToGrosze(read("rate"), true);
+    const reserve = parsePlnToGrosze(read("reserve"), true);
+    if (read("reserve") && reserve === null) {
+      setError(
+        "Podaj bufor w złotych, z dokładnością do grosza, lub pozostaw pole puste.",
+      );
+      return;
+    }
     const months = Number(read("months"));
     const change = read("change") ? Number(read("change")) : null;
     const next = parsePlnToGrosze(read("next"), true);
@@ -189,6 +197,7 @@ function PreviewForm({
         {
           as_of: read("date"),
           principal,
+          ...(reserve === null ? {} : { reserve }),
           extra,
           fee,
           rate_bps: rate,
@@ -312,6 +321,22 @@ function PreviewForm({
             />
           </label>
         </div>
+        <div className="my-4 rounded-xl border border-gray-600 p-3 text-sm">
+          <label className="block font-semibold">
+            Bufor do wypłaty (zł, opcjonalnie)
+            <input
+              name="reserve"
+              inputMode="decimal"
+              aria-describedby="reserve-help"
+              className="input mt-1 w-full sm:max-w-xs block"
+            />
+          </label>
+          <p id="reserve-help" className="mt-2">
+            Wpisz kwotę, którą chcesz zachować, aby sprawdzić nadpłatę w
+            prognozie. Wpisz 0, jeśli nie potrzebujesz bufora. Puste pole pomija
+            sprawdzanie płynności.
+          </p>
+        </div>
         {option && (
           <label className="my-3 flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" required />
@@ -336,6 +361,7 @@ function PreviewForm({
             <h2 className="my-3 font-semibold">
               Symulacja na {formatCalendarDate(result.as_of)}
             </h2>
+            {result.liquidity && <LiquidityResult value={result.liquidity} />}
             <div className="grid gap-3 lg:grid-cols-3">
               <Variant title="Bez nadpłaty" plan={result.baseline} baseline />
               <Variant title="Niższa rata" plan={result.lower} />

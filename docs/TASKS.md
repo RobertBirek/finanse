@@ -2,6 +2,11 @@
 
 Backlog zadań ze statusami.
 
+## P4 — Płynność po nadpłacie — 2026-12-16
+
+- [x] Połączyć symulator z prognozą do wypłaty i sprawdzić przypadki niepełnych danych.
+- [ ] Potwierdzić w CI izolację właścicieli i brak zmian prognozy w PostgreSQL.
+
 ## Audyt zależności frontendu — 2026-12-01
 
 - [x] Usunąć trzy zgłoszenia z audytu na `a6af68c` przez aktualizację zależności.
