@@ -180,3 +180,24 @@ Niedobór to dodatnia część różnicy między sumą bufora i odkładanej kwot
 a minimalnym saldem. Przy niepełnym okresie lub wyłączonych zobowiązaniach
 ocena jest niedostępna. To test odłożenia środków dzisiaj, bez rezerwacji
 pieniędzy i bez prognozowania płynności przez cały czas spłaty.
+
+## P7 · Osobna umowa lub aneks
+
+W symulatorze nadpłaty lub przy wybranym kredycie w porównaniu strategii
+użyj „Odczytaj umowę lub aneks”. Wybierz aktualny tekstowy PDF z Dokumentów.
+Wybór zastępuje oba pola warunków, także wartości wpisane ręcznie.
+Nie zmienia kapitału, liczby rat ani danych zapisanych w aplikacji.
+Powrót do „Bez osobnego dokumentu” przywraca podpowiedzi harmonogramu,
+jeśli wybrano ratę. W trybie ręcznym przywraca puste pola.
+
+`GET /api/finance/loans/documents/{document_id}/terms` przyjmuje wyłącznie
+aktywny, przetworzony PDF właściciela. Odczyt weryfikuje sumę oryginału
+i ponawia kontrolę dokumentu po ekstrakcji. Odpowiedź nie zawiera tekstu.
+Nie jest potrzebne połączenie z Dyskiem Google, AI ani nowy import.
+
+Parser wymaga rozpoznawalnego nagłówka umowy kredytu, pożyczki lub aneksu.
+Obsługuje etykiety P6 i wybrane zdania o stałym oprocentowaniu rocznym
+i prowizji w PLN. Nie analizuje całego znaczenia umowy ani kolejności
+aneksów. Skany, nieobsługiwane klauzule i sprzeczne stawki mogą wymagać
+ręcznego wpisania danych. Użytkownik sprawdza aktualność warunków i ich
+powiązanie z kredytem. Aplikacja nie łączy wartości z kilku dokumentów.

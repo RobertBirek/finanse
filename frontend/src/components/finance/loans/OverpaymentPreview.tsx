@@ -141,6 +141,7 @@ function PreviewForm({
   onReset: () => void;
 }) {
   const [result, setResult] = useState<Comparison>();
+  const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>();
@@ -233,6 +234,7 @@ function PreviewForm({
         onChange={clear}
         onReset={() => {
           clear();
+          setResetKey((value) => value + 1);
           onReset();
         }}
       >
@@ -277,7 +279,7 @@ function PreviewForm({
               className="input mt-1 w-full"
             />
           </label>
-          <TermFields source={source} />
+          <TermFields key={resetKey} source={source} />
           <label>
             Nadpłata (zł)
             <input

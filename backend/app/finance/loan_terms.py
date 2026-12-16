@@ -12,7 +12,7 @@ from sqlalchemy.orm import aliased
 
 from app.finance.imports.errors import ImportError
 from app.finance.imports.models import ImportRevision, ImportSource
-from app.finance.imports.storage import read_import_input
+from app.finance.imports.storage import read_import_input, read_owned_pdf
 from app.finance.loan_schedule_models import LoanScheduleRevision
 from app.finance.models import LoanAgreement
 from app.finance.overpayment import Amount
@@ -49,7 +49,7 @@ def _amount(lines: list[str], pattern: re.Pattern[str]) -> tuple[int | None, boo
     return (next(iter(values)), False) if len(values) == 1 else (None, bool(values))
 
 
-def parse_terms(pages: tuple[str, ...], effective: date) -> Terms:
+def parse_terms(pages: tuple[str, ...], effective: date | None) -> Terms:
     rates, fees = [], []
     previous: list[str] | None = None
     for page in pages:
@@ -154,3 +154,39 @@ async def schedule_terms(
     if not data.pages or data.mime_type != "application/pdf":
         return Terms(status="unavailable")
     return parse_terms(data.pages, row.bank_effective_date)
+
+
+_AGREEMENT = re.compile(
+    r"^(?:aneks(?: nr [^ ]+)? do )?umow[ay] (?:o )?(?:kredyt(?:u|owa)?|pożyczk[ię])\b"
+)
+_CLAUSE = re.compile(r"^(?:§ ?\d+\.? |\d+[.)] )")
+_FIXED = re.compile(
+    r"oprocentowanie (?:kredytu |pożyczki )?jest stałe i wynosi "
+    r"([0-9]{1,3}(?:[.,][0-9]{1,2})? ?%) (?:w skali roku|rocznie)"
+)
+
+
+def parse_agreement(pages: tuple[str, ...]) -> Terms:
+    """Recognize standalone clauses only. Never infer precedence or an effective date."""
+    lines = []
+    for page in pages:
+        for raw in page.splitlines():
+            line = " ".join(raw.casefold().split())
+            line = _CLAUSE.sub("", line).removesuffix(".")
+            if match := _FIXED.fullmatch(line):
+                line = f"oprocentowanie stałe roczne: {match[1]}"
+            line = re.sub(r"^(.*? za (?:każdą )?nadpłatę(?: kredytu)?) wynosi ", r"\1: ", line)
+            lines.append(line)
+    if not any(_AGREEMENT.match(line) for line in lines):
+        return Terms(status="unavailable")
+    return parse_terms(("\n".join(lines),), None)
+
+
+async def agreement_terms(db: AsyncSession, owner: uuid.UUID, document_id: uuid.UUID) -> Terms:
+    try:
+        data = await read_owned_pdf(db, owner, document_id)
+    except ImportError:
+        return Terms(status="unavailable")
+    if not data or not data.pages:
+        return Terms(status="unavailable")
+    return parse_agreement(data.pages)
