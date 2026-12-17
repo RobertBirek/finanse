@@ -45,6 +45,13 @@ test("operational overview reports a partial active-schedule error without an em
 }) => {
   const api = await loanFixtures(page, { detailError: true });
   await page.goto("/finances/loans");
+  const panel = page.getByRole("region", {
+    name: "Centrum kontroli zadłużenia",
+  });
+  await expect(panel).toContainText("Sumy i prognoza są niedostępne");
+  await expect(panel.getByText("Pozostałe raty").locator("..")).toContainText(
+    "—",
+  );
   const overview = page.getByRole("region", { name: "Nadchodzące raty" });
   await expect(overview.getByRole("alert")).toContainText(
     "Widoczne pozycje mogą być niepełne",
@@ -546,5 +553,111 @@ test("excess repayment is review only", async ({ page }) => {
   await expect(review.getByRole("button")).toHaveCount(0);
   await expect(review.getByRole("link")).toBeVisible();
   expect(api.loanMutations).toHaveLength(0);
+  api.assertLoanClean();
+});
+
+for (const theme of ["light", "dark"]) {
+  test(
+    "debt overview separates cards, overdue amounts and loan balances in " +
+      theme,
+    async ({ page }) => {
+      const api = await loanFixtures(page, {
+        dueDate: "2020-05-01",
+        reconciliation: "ambiguous",
+      });
+      await page.addInitScript(
+        (value) => localStorage.setItem("advisor-theme", value),
+        theme,
+      );
+      await page.route("**/api/finance/credit-cards", (route) =>
+        route.fulfill({
+          json: [
+            {
+              account_id: "card-a",
+              name: "Karta domowa",
+              debt_pln: 12500,
+              configured: true,
+            },
+          ],
+        }),
+      );
+      await page.route("**/api/finance/accounts/card-a/credit-card", (route) =>
+        route.fulfill({
+          json: {
+            account_id: "card-a",
+            debt_pln: 12500,
+            plans: [],
+            statements: [
+              {
+                period_end: "2020-04-01",
+                due_date: "2020-04-20",
+                minimum_remaining_pln: 500,
+                reconciliation_difference_pln: 1,
+              },
+            ],
+          },
+        }),
+      );
+      await page.goto("/finances/loans?selected=none");
+      const overview = page.getByRole("region", {
+        name: "Centrum kontroli zadłużenia",
+      });
+      await expect(
+        overview.getByText("Raty po terminie", { exact: true }).locator(".."),
+      ).toContainText("1000,00 PLN");
+      await expect(
+        overview.getByText("Zadłużenie kart").locator(".."),
+      ).toContainText("125,00 PLN");
+      await expect(overview).toContainText("Minimum po terminie");
+      await expect(overview).toContainText("Niejednoznaczne wpłaty");
+      await expect(overview).toContainText("Różnica między wyciągiem a księgą");
+      await expect(overview).not.toContainText("Prognozowany koniec spłat");
+      await overview.locator("summary").last().press("Enter");
+      await expect(overview.locator("details[open] li")).toContainText(
+        /\b0?1\.05\.2020/,
+      );
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      expect(
+        (
+          await new AxeBuilder({ page })
+            .include('[aria-label="Centrum kontroli zadłużenia"]')
+            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
+      await overview
+        .getByRole("link", { name: /Kredyt testowy/ })
+        .press("Enter");
+      await expect(page).toHaveURL(
+        new RegExp("loan=" + loanId + "#debt-details"),
+      );
+      await expect(
+        page.getByRole("region", { name: /Szczegóły: Kredyt testowy/ }),
+      ).toBeInViewport();
+      expect(api.loanMutations).toEqual([]);
+      api.assertLoanClean();
+    },
+  );
+}
+
+test("debt overview shows a conditional date only with a complete plan", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, {
+    dueDate: "2099-12-01",
+    ledgerBalance: -90000,
+  });
+  await page.goto("/finances/loans?selected=none");
+  const overview = page.getByRole("region", {
+    name: "Centrum kontroli zadłużenia",
+  });
+  await expect(overview).toContainText(
+    /Prognozowany koniec spłat · 0?1\.12\.2099/,
+  );
+  expect(api.loanMutations).toEqual([]);
   api.assertLoanClean();
 });
