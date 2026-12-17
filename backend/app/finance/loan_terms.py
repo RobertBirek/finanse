@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 from app.finance.imports.errors import ImportError
 from app.finance.imports.models import ImportRevision, ImportSource
 from app.finance.imports.storage import read_import_input, read_owned_pdf
+from app.finance.loan_documents import AGREEMENT_HEADER
 from app.finance.loan_schedule_models import LoanScheduleRevision
 from app.finance.models import LoanAgreement
 from app.finance.overpayment import Amount
@@ -156,9 +157,6 @@ async def schedule_terms(
     return parse_terms(data.pages, row.bank_effective_date)
 
 
-_AGREEMENT = re.compile(
-    r"^(?:aneks(?: nr [^ ]+)? do )?umow[ay] (?:o )?(?:kredyt(?:u|owa)?|pożyczk[ię])\b"
-)
 _CLAUSE = re.compile(r"^(?:§ ?\d+\.? |\d+[.)] )")
 _FIXED = re.compile(
     r"oprocentowanie (?:kredytu |pożyczki )?jest stałe i wynosi "
@@ -177,7 +175,7 @@ def parse_agreement(pages: tuple[str, ...]) -> Terms:
                 line = f"oprocentowanie stałe roczne: {match[1]}"
             line = re.sub(r"^(.*? za (?:każdą )?nadpłatę(?: kredytu)?) wynosi ", r"\1: ", line)
             lines.append(line)
-    if not any(_AGREEMENT.match(line) for line in lines):
+    if not any(AGREEMENT_HEADER.match(line) for line in lines):
         return Terms(status="unavailable")
     return parse_terms(("\n".join(lines),), None)
 

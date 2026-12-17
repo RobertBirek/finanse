@@ -2,10 +2,16 @@
 
 Backlog zadań ze statusami.
 
+## P8 — Przypisanie dokumentów — 2026-12-17
+
+- [x] Proponować kredyt, wymagać potwierdzenia i umożliwić odłączenie.
+- [x] Uporządkować aneksy i zaznaczyć luki bez automatycznego wyboru warunków.
+- [ ] Zweryfikować nową migrację i powiązania na PostgreSQL w CI.
+
 ## P7 — Odczyt umów i aneksów
 
 - [x] Udostępnić wybór źródła i podpowiedzi w obu symulatorach.
-- [ ] Zweryfikować kontrolę dostępu na PostgreSQL w CI.
+- [x] Zweryfikować kontrolę dostępu na PostgreSQL w CI.
 
 ## P6 — Warunki kredytów i bufor strategii — 2026-12-16
 

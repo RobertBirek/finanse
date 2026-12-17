@@ -2,6 +2,12 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-17 — Dokumenty kredytu
+
+### Added
+
+- Propozycja kredytu dla wybranego PDF, potwierdzenie przypisania, lista aneksów według numerów i odłączenie dokumentu.
+
 ## [Nie wydano] — 2026-12-16 — Warunki z umów i aneksów
 
 ### Added

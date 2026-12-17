@@ -201,3 +201,31 @@ i prowizji w PLN. Nie analizuje całego znaczenia umowy ani kolejności
 aneksów. Skany, nieobsługiwane klauzule i sprzeczne stawki mogą wymagać
 ręcznego wpisania danych. Użytkownik sprawdza aktualność warunków i ich
 powiązanie z kredytem. Aplikacja nie łączy wartości z kilku dokumentów.
+
+## P8 · Przypisywanie dokumentów do kredytów
+
+Na stronie Kredyty rozwiń „Umowy i aneksy” i wybierz przetworzony PDF.
+Dopasowanie dotyczy jednego wybranego pliku. Pozostałe dokumenty nie są
+automatycznie odczytywane. Aplikacja porównuje numer z nagłówka lub
+osobnego pola z numerem aktywnego harmonogramu bankowego i potwierdzonymi
+powiązaniami. Nie dopasowuje po nazwisku, nazwie pliku ani kwocie.
+Rozpoznawane numery zawierają cyfrę. Przy braku wyniku lub kilku kandydatach
+sprawdź oryginał i wybierz kredyt. Sprzeczne numery blokują zapis.
+
+Zatwierdzenie powtarza kontrolę właściciela, oryginału i dopasowania.
+Jeden dokument można przypisać do jednego kredytu. Przy zmianie przypisania
+najpierw potwierdź odłączenie. Oryginał pozostaje w Dokumentach.
+Powiązania i ich cofnięcia mają wpisy w dzienniku audytu.
+
+Lista pokazuje umowę, potem aneksy w kolejności liczbowej, a na końcu
+aneksy bez rozpoznanego numeru. Ostrzega o powtórzeniach i lukach.
+Numer nie potwierdza daty obowiązywania. Oba symulatory wyróżniają dostępne
+pliki przypisane do wskazanego kredytu. Użytkownik nadal wybiera źródło
+warunków. Nie ma scalania klauzul, zmiany rat ani zapisów księgowych.
+
+### Wydanie
+
+Migracja 89d13a760bec po 72af304de698 dodaje pustą tabelę
+`loan_document_links`. Klucze obce obejmują identyfikator właściciela.
+Nie ma wstecznego przypisywania dokumentów. Cofnięcie migracji jest
+blokowane przy istniejących powiązaniach. Wymagane osobne wydanie z migracją.

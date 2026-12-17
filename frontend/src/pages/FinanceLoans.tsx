@@ -1,3 +1,4 @@
+import { LoanDocuments } from "../components/finance/loans/LoanDocuments";
 import { StrategyPreview } from "../components/finance/loans/StrategyPreview";
 import { OverpaymentPreview } from "../components/finance/loans/OverpaymentPreview";
 import { useQueries } from "@tanstack/react-query";
@@ -218,6 +219,9 @@ export function FinanceLoans() {
           </Link>
         }
       />
+      {loans.data && loans.data.length > 0 && (
+        <LoanDocuments loans={loans.data} />
+      )}
       <OverpaymentPreview loan={selectedDetail} />
       <StrategyPreview
         loans={activeLoanDetails.flatMap((q) =>
