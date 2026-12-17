@@ -1,3 +1,4 @@
+import { PaymentReview } from "../components/finance/loans/PaymentReview";
 import { LoanDocuments } from "../components/finance/loans/LoanDocuments";
 import { StrategyPreview } from "../components/finance/loans/StrategyPreview";
 import { OverpaymentPreview } from "../components/finance/loans/OverpaymentPreview";
@@ -219,6 +220,13 @@ export function FinanceLoans() {
           </Link>
         }
       />
+      {!loans.isError && (
+        <PaymentReview
+          loans={activeLoanDetails.flatMap((q) =>
+            q.data && !q.isError ? [q.data] : [],
+          )}
+        />
+      )}
       {loans.data && loans.data.length > 0 && (
         <LoanDocuments loans={loans.data} />
       )}

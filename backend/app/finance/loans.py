@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.finance.credit_card_models import CreditCard
 from app.finance.dates import _local_today
 from app.finance.document_guards import lock_document_mutations
+from app.finance.loan_reconciliation import StalePaymentMatch, eligible_transfers, suggest_payments
 from app.finance.loan_schedule_models import LoanScheduleMembership
 from app.finance.loan_schedule_projection import (
     active_installment_predicate,
@@ -245,6 +246,8 @@ async def link_loan_payment(
     loan_id: uuid.UUID,
     installment_id: uuid.UUID,
     transaction_id: uuid.UUID,
+    *,
+    match_token: str | None = None,
 ) -> LoanDetailResponse | None:
     loan = await _owned_loan(db, user_id, loan_id, lock=True)
     if loan is None:
@@ -294,6 +297,15 @@ async def link_loan_payment(
         if existing.installment_id == installment.id:
             return await get_loan(db, user_id, loan.id)
         raise ValueError("Transaction is already linked to another installment")
+    if match_token is not None:
+        fresh = await get_loan(db, user_id, loan_id)
+        match = (
+            next((i.payment_match for i in fresh.installments if i.id == installment_id), None)
+            if fresh
+            else None
+        )
+        if not match or match.transaction_id != transaction_id or match.token != match_token:
+            raise StalePaymentMatch("Propozycja spłaty jest nieaktualna. Odśwież listę.")
     amount = _valid_transfer_amount(transaction, loan)
     paid = await _installment_paid(db, installment.id)
     if paid + amount > _total(installment):
@@ -373,6 +385,8 @@ async def _detail(db: AsyncSession, loan: LoanAgreement) -> LoanDetailResponse:
                 LoanPaymentLink.installment_id.in_([i.id for i in installments])
                 if installments
                 else false(),
+                LoanPaymentLink.user_id == loan.user_id,
+                FinancialTransaction.user_id == loan.user_id,
                 Posting.account_id == loan.payment_account_id,
                 Posting.direction == "debit",
             )
@@ -470,7 +484,12 @@ async def get_loan(
     db: AsyncSession, user_id: uuid.UUID, loan_id: uuid.UUID
 ) -> LoanDetailResponse | None:
     loan = await _owned_loan(db, user_id, loan_id)
-    return None if loan is None else await _detail(db, loan)
+    if loan is None:
+        return None
+    detail = await _detail(db, loan)
+    if loan.is_active:
+        await suggest_payments(db, loan, detail.installments)
+    return detail
 
 
 async def get_loans(db: AsyncSession, user_id: uuid.UUID) -> list[LoanResponse]:
@@ -509,57 +528,17 @@ async def get_loan_payment_candidates(
         return None
     assert_active_installment(installment)
     remaining = _total(installment) - await _installment_paid(db, installment.id)
-    debit = Posting.__table__.alias("loan_payment_debit")
-    credit = Posting.__table__.alias("loan_payment_credit")
-    conditions = [
-        FinancialTransaction.user_id == user_id,
-        FinancialTransaction.type == "transfer",
-        FinancialTransaction.is_pending.is_(False),
-        FinancialTransaction.date <= _local_today(),
-        ~select(LoanPaymentLink.id)
-        .where(LoanPaymentLink.transaction_id == FinancialTransaction.id)
-        .exists(),
-        debit.c.transaction_id == FinancialTransaction.id,
-        credit.c.transaction_id == FinancialTransaction.id,
-        debit.c.account_id == loan.payment_account_id,
-        debit.c.direction == "debit",
-        debit.c.category_id.is_(None),
-        credit.c.account_id == loan.account_id,
-        credit.c.direction == "credit",
-        credit.c.category_id.is_(None),
-        debit.c.source_currency == "PLN",
-        credit.c.source_currency == "PLN",
-        debit.c.source_amount == debit.c.base_amount_pln,
-        credit.c.source_amount == credit.c.base_amount_pln,
-        debit.c.fx_rate == 1,
-        credit.c.fx_rate == 1,
-        debit.c.base_amount_pln == credit.c.base_amount_pln,
-        debit.c.base_amount_pln > 0,
-        debit.c.base_amount_pln <= remaining,
-        select(func.count(Posting.id))
-        .where(Posting.transaction_id == FinancialTransaction.id)
-        .scalar_subquery()
-        == 2,
-    ]
-    statement = (
-        select(
-            FinancialTransaction.id,
-            FinancialTransaction.date,
-            FinancialTransaction.description,
-            debit.c.base_amount_pln,
-        )
-        .select_from(FinancialTransaction)
-        .join(debit, debit.c.transaction_id == FinancialTransaction.id)
-        .join(credit, credit.c.transaction_id == FinancialTransaction.id)
-        .where(*conditions)
-    )
+    candidates = eligible_transfers(loan)
+    statement = select(
+        candidates.c.id, candidates.c.date, candidates.c.description, candidates.c.base_amount_pln
+    ).where(candidates.c.base_amount_pln <= remaining)
     total = await db.scalar(select(func.count()).select_from(statement.subquery())) or 0
     rows = (
         await db.execute(
             statement.order_by(
-                FinancialTransaction.date.desc(),
-                FinancialTransaction.created_at.desc(),
-                FinancialTransaction.id.desc(),
+                candidates.c.date.desc(),
+                candidates.c.created_at.desc(),
+                candidates.c.id.desc(),
             )
             .limit(limit)
             .offset(offset)

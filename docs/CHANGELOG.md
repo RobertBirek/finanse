@@ -2,6 +2,16 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-17 — Uzgadnianie rat
+
+### Added
+
+- W widoku kredytów można potwierdzić przypisanie zaksięgowanego przelewu do raty. Aplikacja podpowiada przelew zgodny z oboma rachunkami, terminem i pozostałą kwotą w PLN.
+
+### Fixed
+
+- Lista przelewów do ręcznego przypisania pomija transakcje wykorzystane w Allegro Pay.
+
 ## [Nie wydano] — 2026-12-17 — Porównanie dokumentów kredytu
 
 ### Added

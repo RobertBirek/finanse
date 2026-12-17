@@ -522,3 +522,84 @@ async def test_api_complete_metadata_workflow_and_owner_scope(db_session):
     assert (
         await service.get_financial_summary(db_session, owner, month=1, year=2026)
     ).model_dump() == summary_before
+
+
+async def test_exact_match_requires_confirmation_and_retry_preserves_ledger(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    payment = await transfer(db_session, owner, debt, payer, 100_000)
+    before = await ledger_snapshot(db_session)
+    path = f"/api/finance/loans/{loan.id}"
+    async with client_for(db_session, uuid.uuid4()) as client:
+        assert (await client.get(path)).status_code == 404
+    async with client_for(db_session, owner) as client:
+        response = await client.get(path)
+        assert response.headers["cache-control"] == "no-store"
+        item = response.json()["installments"][0]
+        assert item["payments"] == [] and not item["payment_ambiguous"]
+        match = item["payment_match"]
+        assert match["transaction_id"] == str(payment.id)
+        for _ in range(2):
+            result = await client.post(
+                f"{path}/installments/{installment.id}/payments",
+                json={"transaction_id": str(payment.id), "match_token": match["token"]},
+            )
+            assert result.status_code == 200
+            paid = result.json()["installments"][0]
+            assert paid["payment_match"] is None and len(paid["payments"]) == 1
+            assert paid["remaining_pln"] == 0
+    assert await ledger_snapshot(db_session) == before
+
+
+async def test_new_competing_transfer_invalidates_confirmation(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    payment = await transfer(db_session, owner, debt, payer, 100_000)
+    path = f"/api/finance/loans/{loan.id}"
+    async with client_for(db_session, owner) as client:
+        match = (await client.get(path)).json()["installments"][0]["payment_match"]
+        await transfer(db_session, owner, debt, payer, 100_000)
+        item = (await client.get(path)).json()["installments"][0]
+        assert item["payment_ambiguous"] and item["payment_match"] is None
+        response = await client.post(
+            f"{path}/installments/{installment.id}/payments",
+            json={"transaction_id": str(payment.id), "match_token": match["token"]},
+        )
+        assert response.status_code == 409
+        assert not await db_session.scalar(select(LoanPaymentLink.id))
+
+
+async def test_one_transfer_matching_two_installments_is_ambiguous(db_session):
+    owner, debt, payer, loan, _ = await setup_loan(db_session)
+    await service.create_loan_installment(
+        db_session,
+        owner,
+        loan.id,
+        LoanInstallmentCreate(
+            number=2, due_date=date(2026, 1, 1), principal_pln=100_000, interest_pln=0, fees_pln=0
+        ),
+    )
+    await transfer(db_session, owner, debt, payer, 100_000)
+    detail = await service.get_loan(db_session, owner, loan.id)
+    assert len(detail.installments) == 2
+    assert all(i.payment_ambiguous and i.payment_match is None for i in detail.installments)
+
+
+async def test_match_only_booked_same_day_remaining_amount_on_active_plan(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    early = await transfer(db_session, owner, debt, payer, 100_000)
+    early.date = date(2025, 12, 31)
+    pending = await transfer(db_session, owner, debt, payer, 100_000)
+    pending.is_pending = True
+    await db_session.flush()
+    path = f"/api/finance/loans/{loan.id}/installments/{installment.id}"
+    async with client_for(db_session, owner) as client:
+        manual = (await client.get(f"{path}/payment-candidates")).json()
+        assert manual["total"] == 1
+    first = await transfer(db_session, owner, debt, payer, 40_000)
+    rest = await transfer(db_session, owner, debt, payer, 60_000)
+    detail = await service.get_loan(db_session, owner, loan.id)
+    assert detail.installments[0].payment_match is None
+    detail = await service.link_loan_payment(db_session, owner, loan.id, installment.id, first.id)
+    assert detail.installments[0].payment_match.transaction_id == rest.id
+    await service.update_loan(db_session, owner, loan.id, LoanUpdate(is_active=False))
+    detail = await service.get_loan(db_session, owner, loan.id)
+    assert detail.installments[0].payment_match is None

@@ -32,6 +32,7 @@ export async function loanFixtures(
     detailError?: boolean;
     dueDate?: string;
     importedSchedule?: boolean;
+    reconciliation?: "unique" | "ambiguous";
   } = {},
 ) {
   const api = await fixtures(page);
@@ -43,17 +44,24 @@ export async function loanFixtures(
         releaseLink = resolve;
       })
     : Promise.resolve();
-  const availableCandidates = options.paginated
-    ? [
-        ...candidates,
-        ...Array.from({ length: 19 }, (_, index) => ({
-          transaction_id: `74000000-0000-0000-0000-${String(index + 3).padStart(12, "0")}`,
-          transaction_date: "2026-10-16",
-          description: `Dodatkowa płatność ${index + 3}`,
-          amount_pln: 40000,
-        })),
-      ]
-    : candidates;
+  const exact = {
+    ...candidates[0],
+    amount_pln: 100000,
+    description: "Przelew raty",
+  };
+  const availableCandidates = options.reconciliation
+    ? [exact]
+    : options.paginated
+      ? [
+          ...candidates,
+          ...Array.from({ length: 19 }, (_, index) => ({
+            transaction_id: `74000000-0000-0000-0000-${String(index + 3).padStart(12, "0")}`,
+            transaction_date: "2026-10-16",
+            description: `Dodatkowa płatność ${index + 3}`,
+            amount_pln: 40000,
+          })),
+        ]
+      : candidates;
   const payments: Array<{
     id: string;
     transaction_id: string;
@@ -110,6 +118,15 @@ export async function loanFixtures(
               total_pln: 100000,
               paid_pln: paid,
               remaining_pln: 100000 - paid,
+              payment_match:
+                options.reconciliation === "unique" && !paid
+                  ? {
+                      transaction_id: exact.transaction_id,
+                      description: exact.description,
+                      token: "b".repeat(64),
+                    }
+                  : null,
+              payment_ambiguous: options.reconciliation === "ambiguous",
               payment_status:
                 paid === 100000 ? "paid" : paid ? "partial" : "unpaid",
               payments,

@@ -424,3 +424,63 @@ test("loan plan notice is readable on the settings page", async ({ page }) => {
   expect(scan.violations).toEqual([]);
   api.assertLoanClean();
 });
+
+test("exact repayment requires confirmation and only links the existing transfer", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, {
+    reconciliation: "unique",
+    pauseLink: true,
+  });
+  await page.goto("/finances/loans");
+  const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+  await expect(review.getByText("Przelew · Przelew raty")).toBeVisible();
+  expect(api.loanMutations).toHaveLength(0);
+  const confirm = review.getByRole("button", { name: /Potwierdź spłatę/ });
+  await confirm.focus();
+  await confirm.press("Enter");
+  await expect(review.getByRole("button")).toBeDisabled();
+  api.releaseLink();
+  await expect(review.getByRole("status")).toContainText("Powiązano przelew");
+  await expect(review.getByRole("button")).toHaveCount(0);
+  expect(api.loanMutations).toEqual([
+    {
+      method: "POST",
+      path: `/api/finance/loans/${loanId}/installments/${installmentId}/payments`,
+      body: {
+        transaction_id: "74000000-0000-0000-0000-000000000001",
+        match_token: "b".repeat(64),
+      },
+    },
+  ]);
+  api.assertLoanClean();
+});
+
+test("ambiguous repayments have only a manual review link", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, { reconciliation: "ambiguous" });
+  await page.goto("/finances/loans");
+  const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+  await expect(review.getByRole("link")).toHaveAttribute(
+    "href",
+    "/settings/finances/loans?loan=" + loanId,
+  );
+  await expect(review.getByRole("button")).toHaveCount(0);
+  expect(api.loanMutations).toHaveLength(0);
+  api.assertLoanClean();
+});
+
+test("a stale repayment match does not report success", async ({ page }) => {
+  const api = await loanFixtures(page, {
+    reconciliation: "unique",
+    conflict: true,
+  });
+  await page.goto("/finances/loans");
+  const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+  await review.getByRole("button", { name: /Potwierdź spłatę/ }).click();
+  await expect(review.getByRole("alert")).toBeVisible();
+  await expect(review.getByRole("status")).toHaveCount(0);
+  expect(api.loanMutations).toHaveLength(1);
+  api.assertLoanClean();
+});
