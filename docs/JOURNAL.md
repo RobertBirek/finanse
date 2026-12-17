@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-17 — P11 · Przesunięte i dzielone spłaty
+
+Po wydaniu P10 z 6516f4d rozszerzono propozycje o dni wolne, wpłaty częściowe
+i grupy przelewów. Zapis używa istniejących powiązań bez migracji.
+[Reguły, ograniczenia i testy](audits/2026-12-17-loan-reconciliation.md#p11--dni-wolne-różnice-kwot-i-kilka-przelewów).
+
 ## 2026-12-17 — P10 · Uzgadnianie rat
 
 Po P9 (d104dfb) widok kredytów korzysta z istniejących danych o spłatach.

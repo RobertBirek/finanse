@@ -484,3 +484,67 @@ test("a stale repayment match does not report success", async ({ page }) => {
   expect(api.loanMutations).toHaveLength(1);
   api.assertLoanClean();
 });
+
+for (const theme of ["light", "dark"]) {
+  test(
+    "grouped repayment confirms both transfers in one request in " + theme,
+    async ({ page }) => {
+      await page.addInitScript(
+        (value) => localStorage.setItem("advisor-theme", value),
+        theme,
+      );
+      const api = await loanFixtures(page, {
+        reconciliation: "group",
+        dueDate: "2026-10-18",
+        pauseLink: true,
+      });
+      await page.goto("/finances/loans");
+      const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+      await expect(review).toContainText("dzień wolny");
+      await expect(review).toContainText("Pierwsza część raty");
+      await expect(review).toContainText("Druga część raty");
+      await expect(review).toContainText("Łącznie 1000,00 PLN");
+      expect(api.loanMutations).toHaveLength(0);
+      const button = review.getByRole("button", {
+        name: /Potwierdź przelewy \(2\)/,
+      });
+      await button.press("Enter");
+      await expect(button).toBeDisabled();
+      api.releaseLink();
+      await expect(review.getByRole("status")).toContainText(
+        "Powiązano przelewy",
+      );
+      expect(api.loanMutations).toHaveLength(1);
+      expect(api.loanMutations[0].body).toEqual({
+        transaction_id: "74000000-0000-0000-0000-000000000001",
+        additional_transaction_ids: ["74000000-0000-0000-0000-000000000002"],
+        match_token: "c".repeat(64),
+      });
+      api.assertLoanClean();
+    },
+  );
+}
+
+test("short repayment discloses the remaining amount before confirmation", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, { reconciliation: "short" });
+  await page.goto("/finances/loans");
+  const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+  await expect(review).toContainText("pozostanie 600,00 PLN");
+  await review.getByRole("button", { name: /Potwierdź część raty/ }).click();
+  await expect(review.getByRole("status")).toContainText("Powiązano przelew");
+  expect(api.loanMutations).toHaveLength(1);
+  api.assertLoanClean();
+});
+
+test("excess repayment is review only", async ({ page }) => {
+  const api = await loanFixtures(page, { reconciliation: "excess" });
+  await page.goto("/finances/loans");
+  const review = page.getByRole("region", { name: "Uzgadnianie rat" });
+  await expect(review).toContainText("przekracza należność o 0,01 PLN");
+  await expect(review.getByRole("button")).toHaveCount(0);
+  await expect(review.getByRole("link")).toBeVisible();
+  expect(api.loanMutations).toHaveLength(0);
+  api.assertLoanClean();
+});

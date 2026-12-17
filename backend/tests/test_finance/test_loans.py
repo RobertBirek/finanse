@@ -603,3 +603,103 @@ async def test_match_only_booked_same_day_remaining_amount_on_active_plan(db_ses
     await service.update_loan(db_session, owner, loan.id, LoanUpdate(is_active=False))
     detail = await service.get_loan(db_session, owner, loan.id)
     assert detail.installments[0].payment_match is None
+
+
+async def test_group_across_new_year_is_atomic_and_retry_safe(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    stranger, other_debt, other_payer, _, _ = await setup_loan(db_session)
+    foreign = await transfer(db_session, stranger, other_debt, other_payer, 60_000)
+    early = await transfer(db_session, owner, debt, payer, 40_000)
+    early.date = date(2025, 12, 31)
+    late = await transfer(db_session, owner, debt, payer, 60_000)
+    late.date = date(2026, 1, 2)
+    await db_session.flush()
+    before = await ledger_snapshot(db_session)
+    path = f"/api/finance/loans/{loan.id}"
+    post = f"{path}/installments/{installment.id}/payments"
+    async with client_for(db_session, owner) as client:
+        item = (await client.get(path)).json()["installments"][0]
+        proposal = item["payment_proposal"]
+        assert item["payment_match"] is None and proposal["total_pln"] == 100_000
+        assert [t["transaction_id"] for t in proposal["transfers"]] == [str(early.id), str(late.id)]
+        payload = {
+            "transaction_id": str(early.id),
+            "additional_transaction_ids": [str(late.id)],
+            "match_token": proposal["token"],
+        }
+        for change, status in [
+            ({"additional_transaction_ids": []}, 409),
+            ({"additional_transaction_ids": [str(early.id)]}, 422),
+            ({"match_token": None}, 422),
+            ({"additional_transaction_ids": [str(foreign.id)]}, 404),
+        ]:
+            assert (await client.post(post, json=payload | change)).status_code == status
+            assert not await db_session.scalar(select(LoanPaymentLink.id))
+        for _ in range(2):
+            result = await client.post(post, json=payload)
+            assert result.status_code == 200
+            paid = result.json()["installments"][0]
+            assert len(paid["payments"]) == 2 and paid["remaining_pln"] == 0
+            assert paid["payment_proposal"] is None
+        await client.delete(f"{path}/payments/{paid['payments'][0]['id']}")
+        partial = (await client.get(path)).json()["installments"][0]
+        assert partial["payment_status"] == "partial"
+        assert (await client.post(post, json=payload)).status_code == 409
+        assert partial["payment_proposal"]["total_pln"] == partial["remaining_pln"]
+    assert before == await ledger_snapshot(db_session)
+
+
+async def test_changed_group_never_silently_adds_transfers(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    await transfer(db_session, owner, debt, payer, 30_000)
+    await transfer(db_session, owner, debt, payer, 20_000)
+    path = f"/api/finance/loans/{loan.id}"
+    async with client_for(db_session, owner) as client:
+        old = (await client.get(path)).json()["installments"][0]["payment_proposal"]
+        await transfer(db_session, owner, debt, payer, 10_000)
+        payload = {
+            "transaction_id": old["transfers"][0]["transaction_id"],
+            "additional_transaction_ids": [old["transfers"][1]["transaction_id"]],
+            "match_token": old["token"],
+        }
+        response = await client.post(f"{path}/installments/{installment.id}/payments", json=payload)
+        assert response.status_code == 409
+        assert not await db_session.scalar(select(LoanPaymentLink.id))
+
+
+async def test_partial_suggestion_preserves_shortfall_and_excess_has_no_token(db_session):
+    owner, debt, payer, loan, installment = await setup_loan(db_session)
+    part = await transfer(db_session, owner, debt, payer, 99_999)
+    detail = await service.get_loan(db_session, owner, loan.id)
+    proposal = detail.installments[0].payment_proposal
+    assert proposal.token and proposal.total_pln == 99_999
+    detail = await service.link_loan_payment(
+        db_session, owner, loan.id, installment.id, part.id, match_token=proposal.token
+    )
+    assert detail.remaining_pln == 1
+    await transfer(db_session, owner, debt, payer, 2)
+    detail = await service.get_loan(db_session, owner, loan.id)
+    excess = detail.installments[0].payment_proposal
+    assert excess.total_pln == 2 and excess.token is None
+    assert detail.remaining_pln == 1
+
+
+async def test_overlapping_windows_require_review_and_exact_match_wins(db_session):
+    owner, debt, payer, loan, _ = await setup_loan(db_session)
+    await service.create_loan_installment(
+        db_session,
+        owner,
+        loan.id,
+        LoanInstallmentCreate(
+            number=2, due_date=date(2026, 1, 2), principal_pln=30_000, interest_pln=0, fees_pln=0
+        ),
+    )
+    part = await transfer(db_session, owner, debt, payer, 20_000)
+    part.date = date(2026, 1, 2)
+    await db_session.flush()
+    detail = await service.get_loan(db_session, owner, loan.id)
+    assert all(i.payment_ambiguous and not i.payment_proposal for i in detail.installments)
+    exact = await transfer(db_session, owner, debt, payer, 100_000)
+    first, second = (await service.get_loan(db_session, owner, loan.id)).installments
+    assert first.payment_match.transaction_id == exact.id
+    assert second.payment_proposal.total_pln == 20_000

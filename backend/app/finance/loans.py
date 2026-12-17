@@ -2,8 +2,9 @@
 
 import uuid
 
-from sqlalchemy import case, false, func, select
+from sqlalchemy import ARRAY, UUID, any_, case, false, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.finance.credit_card_models import CreditCard
 from app.finance.dates import _local_today
@@ -248,6 +249,7 @@ async def link_loan_payment(
     transaction_id: uuid.UUID,
     *,
     match_token: str | None = None,
+    additional_transaction_ids: tuple[uuid.UUID, ...] = (),
 ) -> LoanDetailResponse | None:
     loan = await _owned_loan(db, user_id, loan_id, lock=True)
     if loan is None:
@@ -267,53 +269,72 @@ async def link_loan_payment(
     if installment is None:
         return None
     assert_active_installment(installment)
-    transaction = (
-        await db.execute(
+    ids = [transaction_id, *additional_transaction_ids]
+    if len(set(ids)) != len(ids) or (additional_transaction_ids and not match_token):
+        raise ValueError("Invalid payment group")
+    # Bind the whole group as one PostgreSQL array, including on retries.
+    selected_ids = any_(literal(ids, type_=ARRAY(UUID(as_uuid=True))))
+    transactions = (
+        await db.scalars(
             select(FinancialTransaction)
-            .where(
-                FinancialTransaction.id == transaction_id, FinancialTransaction.user_id == user_id
-            )
+            .where(FinancialTransaction.id == selected_ids, FinancialTransaction.user_id == user_id)
+            .order_by(FinancialTransaction.id)
+            .options(selectinload(FinancialTransaction.postings))
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
-    if transaction is None:
+    ).all()
+    if len(transactions) != len(ids):
         raise LookupError("Transaction not found")
-    await db.refresh(transaction, attribute_names=["postings"])
     from app.finance.allegro_pay_models import AllegroPayAllocation
 
     if await db.scalar(
         select(AllegroPayAllocation.id)
-        .where(AllegroPayAllocation.transaction_id == transaction_id)
+        .where(AllegroPayAllocation.transaction_id == selected_ids)
         .limit(1)
     ):
         raise ValueError("Transaction is already linked to Allegro Pay")
-    existing = await db.scalar(
-        select(LoanPaymentLink)
-        .where(LoanPaymentLink.transaction_id == transaction_id)
-        .with_for_update()
-    )
-    if existing is not None:
-        if existing.installment_id == installment.id:
+    existing = (
+        await db.scalars(
+            select(LoanPaymentLink)
+            .where(LoanPaymentLink.transaction_id == selected_ids)
+            .order_by(LoanPaymentLink.transaction_id)
+            .with_for_update()
+        )
+    ).all()
+    if existing:
+        if len(existing) == len(ids) and all(
+            link.installment_id == installment.id for link in existing
+        ):
             return await get_loan(db, user_id, loan.id)
+        if match_token:
+            raise StalePaymentMatch("Powiązania przelewów zmieniły się. Odśwież listę.")
         raise ValueError("Transaction is already linked to another installment")
     if match_token is not None:
         fresh = await get_loan(db, user_id, loan_id)
-        match = (
-            next((i.payment_match for i in fresh.installments if i.id == installment_id), None)
-            if fresh
-            else None
+        item = (
+            next((i for i in fresh.installments if i.id == installment_id), None) if fresh else None
         )
-        if not match or match.transaction_id != transaction_id or match.token != match_token:
+        match = item.payment_match if item else None
+        proposal = item.payment_proposal if item else None
+        if not (
+            (match and match.token == match_token and [match.transaction_id] == ids)
+            or (
+                proposal
+                and proposal.token == match_token
+                and [t.transaction_id for t in proposal.transfers] == ids
+            )
+        ):
             raise StalePaymentMatch("Propozycja spłaty jest nieaktualna. Odśwież listę.")
-    amount = _valid_transfer_amount(transaction, loan)
+    amount = sum(_valid_transfer_amount(txn, loan) for txn in transactions)
     paid = await _installment_paid(db, installment.id)
     if paid + amount > _total(installment):
         raise ValueError("Payment exceeds installment remaining amount")
-    db.add(
-        LoanPaymentLink(
-            user_id=user_id, installment_id=installment.id, transaction_id=transaction.id
-        )
+    db.add_all(
+        [
+            LoanPaymentLink(user_id=user_id, installment_id=installment.id, transaction_id=tid)
+            for tid in ids
+        ]
     )
     await db.flush()
     return await get_loan(db, user_id, loan.id)

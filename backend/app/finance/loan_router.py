@@ -189,6 +189,7 @@ async def link_payment(
             installment_id,
             data.transaction_id,
             match_token=data.match_token,
+            additional_transaction_ids=tuple(data.additional_transaction_ids),
         )
     except (ValueError, LookupError, IntegrityError) as error:
         raise _error(error)
