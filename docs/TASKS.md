@@ -2,11 +2,17 @@
 
 Backlog zadań ze statusami.
 
+## P9 — Porównanie warunków kredytu — 2026-12-17
+
+- [x] Porównać dwa przypisane PDF w obu symulatorach i odróżnić kwotę kredytu od pozostałego kapitału.
+- [x] Pokazać różnice i niejednoznaczności oraz wymagać wyboru źródeł i potwierdzenia.
+- [ ] Potwierdzić kontrolę właściciela, archiwizacji i odłączenia w PostgreSQL na CI.
+
 ## P8 — Przypisanie dokumentów — 2026-12-17
 
 - [x] Proponować kredyt, wymagać potwierdzenia i umożliwić odłączenie.
 - [x] Uporządkować aneksy i zaznaczyć luki bez automatycznego wyboru warunków.
-- [ ] Zweryfikować nową migrację i powiązania na PostgreSQL w CI.
+- [x] Zweryfikować nową migrację i powiązania na PostgreSQL w CI.
 
 ## P7 — Odczyt umów i aneksów
 

@@ -2,6 +2,12 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-17 — Porównanie dokumentów kredytu
+
+### Added
+
+- Zestawienie dwóch przypisanych dokumentów w symulatorze nadpłaty i strategii spłaty. Można wybrać stopę i prowizję z różnych źródeł lub wpisać je ręcznie.
+
 ## [Nie wydano] — 2026-12-17 — Dokumenty kredytu
 
 ### Added

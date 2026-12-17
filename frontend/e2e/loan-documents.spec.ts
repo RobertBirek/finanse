@@ -89,3 +89,96 @@ test("propose, confirm, reuse and detach an annex without modifying its original
   expect(writes).toBe(2);
   fixtures.assertLoanClean();
 });
+
+for (const strategy of [false, true]) {
+  test(
+    "compare linked PDFs with explicit sources in " +
+      (strategy ? "strategy" : "overpayment"),
+    async ({ page }) => {
+      const fixtures = await loanFixtures(page, { importedSchedule: true });
+      const files = ["a", "b"].map((id, ordinal) => ({
+        id,
+        ordinal,
+        document_id: id,
+        name: id + ".pdf",
+        loan_id: loanId,
+        available: true,
+      }));
+      await page.route("**/api/documents?**", (route) =>
+        route.fulfill({ json: [] }),
+      );
+      await page.route("**/api/finance/loans/documents/links", (route) =>
+        route.fulfill({ json: files }),
+      );
+      let reads = 0;
+      await page.route(
+        "**/api/finance/loans/*/document-comparison?**",
+        (route) => {
+          expect(route.request().method()).toBe("GET");
+          expect(route.request().url()).toContain(
+            loanId + "/document-comparison?first=a&second=b",
+          );
+          reads++;
+          return route.fulfill({
+            json: files.map((f, i) => ({
+              link_id: f.id,
+              status: "current",
+              rate_bps: i ? 600 : 725,
+              fee: i ? null : 0,
+              fee_conflict: !!i,
+              original_amount: i ? null : 2000000,
+              effective_date: "2026-03-01",
+            })),
+          });
+        },
+      );
+      await page.goto("/finances/loans");
+      const panel = page
+        .locator("details")
+        .filter({
+          hasText: strategy
+            ? "Porównaj strategie spłaty"
+            : "Symulator nadpłaty",
+        })
+        .first();
+      await panel.locator("summary").first().click();
+      const row = strategy
+        ? panel.getByRole("group", { name: "Kredyt 1" })
+        : panel;
+      if (strategy) {
+        await panel.getByLabel("Miesiąc ostatniej").fill("2030-01");
+        await row.getByRole("combobox").selectOption({ index: 1 });
+      }
+      await row.getByText("Odczytaj umowę lub aneks").click();
+      await row.getByLabel("Porównaj przypisane dokumenty").check();
+      const compare = row.getByRole("region", {
+        name: "Porównanie dokumentów",
+      });
+      await compare.getByLabel("Dokument A").selectOption("a");
+      expect(reads).toBe(0);
+      await compare.getByLabel("Dokument B").selectOption("b");
+      await expect(compare.getByText("Różne wartości")).toBeVisible();
+      await expect(compare.getByText("Niejednoznaczne")).toBeVisible();
+      await compare.getByLabel("Źródło · Stopa").selectOption("b");
+      const fees = compare.getByLabel("Źródło · Prowizja");
+      await expect(fees.locator('option[value="b"]')).toHaveCount(0);
+      await fees.selectOption("a");
+      const rate = compare.locator('input[name^="rate"]');
+      await expect(rate).toHaveCount(0);
+      await compare.getByLabel("Potwierdzam aktualność").check();
+      await expect(rate).toHaveValue("6,00");
+      await expect(compare.locator('input[name^="fee"]')).toHaveValue("0,00");
+      if (strategy)
+        await expect(row.getByLabel("Kapitał po racie")).toHaveValue(
+          "10000.03",
+        );
+      await fees.selectOption("manual");
+      await expect(rate).toHaveCount(0);
+      await expect(
+        compare.getByLabel("Potwierdzam aktualność"),
+      ).not.toBeChecked();
+      expect(reads).toBe(1);
+      fixtures.assertLoanClean();
+    },
+  );
+}

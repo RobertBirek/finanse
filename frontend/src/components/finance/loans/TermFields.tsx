@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDocuments } from "../../../api/documents";
 import { useLoanFiles } from "../../../api/loanDocuments";
+import { ComparisonFields } from "./ComparisonFields";
 import { fileLabel } from "./fileLabel";
 import api from "../../../lib/api";
 import { formatCalendarDate } from "../../../lib/date";
@@ -30,11 +31,32 @@ export function TermFields({
       : undefined,
   );
   const [open, setOpen] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const links = useLoanFiles(open && !!loanId);
+  const related =
+    links.data?.filter((file) => file.available && file.loan_id === loanId) ??
+    [];
   const [documentId, setDocumentId] = useState("");
   return (
     <>
       <div className="col-span-full min-w-0">
-        {open ? (
+        {open && loanId && (
+          <label className="mb-3 block">
+            <input
+              type="checkbox"
+              checked={compare}
+              onChange={(event) => {
+                setCompare(event.target.checked);
+                setDocumentId("");
+              }}
+            />{" "}
+            Porównaj przypisane dokumenty
+            <span className="block text-xs">
+              Zmiana trybu resetuje stopę i prowizję.
+            </span>
+          </label>
+        )}
+        {compare ? null : open ? (
           <DocumentPicker
             loanId={loanId}
             value={documentId}
@@ -51,13 +73,24 @@ export function TermFields({
           </button>
         )}
       </div>
-      <Fields
-        key={documentId}
-        documentId={documentId}
-        schedule={schedule}
-        hasSchedule={!!source}
-        suffix={suffix}
-      />
+      {compare && loanId ? (
+        <ComparisonFields
+          key={JSON.stringify([loanId, related.map((file) => file.id)])}
+          loanId={loanId}
+          files={related}
+          loading={links.isPending}
+          failed={links.isError}
+          suffix={suffix}
+        />
+      ) : (
+        <Fields
+          key={documentId}
+          documentId={documentId}
+          schedule={schedule}
+          hasSchedule={!!source}
+          suffix={suffix}
+        />
+      )}
     </>
   );
 }
@@ -193,7 +226,7 @@ function Fields({
       : !current
         ? "Nie można odczytać dokumentu. Sprawdź warunki w banku i wpisz je ręcznie."
         : [
-            current.effective_date
+            !documentId && current.effective_date
               ? "Harmonogram od " +
                 formatCalendarDate(current.effective_date) +
                 "."
