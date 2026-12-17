@@ -118,6 +118,7 @@ export function OverpaymentPreview({ loan }: { loan?: LoanDetail }) {
         </p>
       )}
       <PreviewForm
+        loanId={loan?.id}
         key={selected?.key ?? "manual"}
         option={selected?.option}
         source={
@@ -132,10 +133,12 @@ export function OverpaymentPreview({ loan }: { loan?: LoanDetail }) {
 }
 
 function PreviewForm({
+  loanId,
   option,
   source,
   onReset,
 }: {
+  loanId?: string;
   option?: OverpaymentOption;
   source?: ScheduleSource;
   onReset: () => void;
@@ -279,7 +282,7 @@ function PreviewForm({
               className="input mt-1 w-full"
             />
           </label>
-          <TermFields key={resetKey} source={source} />
+          <TermFields loanId={loanId} key={resetKey} source={source} />
           <label>
             Nadpłata (zł)
             <input

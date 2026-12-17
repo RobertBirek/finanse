@@ -762,3 +762,27 @@ class Posting(Base):
 
 
 from app.finance import person_models as _person_models  # noqa: F401 - register metadata
+
+
+class LoanDocumentLink(Base):
+    __tablename__ = "loan_document_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["loan_id", "user_id"],
+            ["loan_agreements.id", "loan_agreements.user_id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["document_id", "user_id"], ["documents.id", "documents.user_id"], ondelete="CASCADE"
+        ),
+        UniqueConstraint("document_id", name="uq_loan_link_document"),
+        CheckConstraint("ordinal IS NULL OR ordinal >= 0", name="ck_loan_link_ordinal"),
+        Index("ix_loan_links_owner_loan", "user_id", "loan_id"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    loan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    reference_key: Mapped[str | None] = mapped_column(String(64))
+    # Zero is the original agreement. Null is an annex without a reliable number.
+    ordinal: Mapped[int | None] = mapped_column()

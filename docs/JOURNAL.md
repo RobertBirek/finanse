@@ -2,6 +2,10 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-17 — P8 · Umowy i aneksy
+
+Po wydaniu P7 z e85a994 dodano trwałe przypisania dokumentów. Numery aneksów służą do porządkowania. Obowiązywanie sprawdza właściciel. Przed wydaniem sprawdzić migrację i izolację właścicieli w CI.
+
 ## P7 · Warunki z wybranego PDF
 
 Po wydaniu P6 z b8c64ea dodano odczyt jednego dokumentu na żądanie.

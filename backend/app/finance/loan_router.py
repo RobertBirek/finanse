@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.finance import loans
+from app.finance import loan_documents, loans
 from app.finance.cashflow import get_cashflow_forecast
 from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
@@ -301,3 +301,52 @@ async def read_agreement_terms(
 ) -> Terms:
     response.headers["Cache-Control"] = "no-store"
     return await agreement_terms(db, current_user.id, document_id)
+
+
+@router.get("/documents/links")
+async def loan_links(
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[loan_documents.LinkedDocument]:
+    response.headers["Cache-Control"] = "no-store"
+    return await loan_documents.linked(db, current_user.id)
+
+
+@router.get("/documents/{document_id}/match")
+async def match_document(
+    document_id: uuid.UUID,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> loan_documents.Proposal:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await loan_documents.review(db, current_user.id, document_id)
+    except (LookupError, ValueError) as error:
+        raise _error(error) from error
+
+
+@router.put("/documents/{document_id}/link", status_code=204)
+async def confirm_document(
+    document_id: uuid.UUID,
+    data: loan_documents.Confirmation,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    try:
+        await loan_documents.review(db, current_user.id, document_id, data)
+    except (LookupError, ValueError, IntegrityError) as error:
+        raise _error(error) from error
+
+
+@router.delete("/documents/links/{link_id}", status_code=204)
+async def remove_link(
+    link_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    try:
+        await loan_documents.unlink(db, current_user.id, link_id)
+    except LookupError as error:
+        raise _error(error) from error

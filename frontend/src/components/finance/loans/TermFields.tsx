@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDocuments } from "../../../api/documents";
+import { useLoanFiles } from "../../../api/loanDocuments";
+import { fileLabel } from "./fileLabel";
 import api from "../../../lib/api";
 import { formatCalendarDate } from "../../../lib/date";
 
@@ -16,9 +18,11 @@ type Terms = {
 export function TermFields({
   source,
   suffix = "",
+  loanId = source?.id,
 }: {
   source?: ScheduleSource;
   suffix?: string;
+  loanId?: string;
 }) {
   const schedule = useTerms(
     source
@@ -31,7 +35,11 @@ export function TermFields({
     <>
       <div className="col-span-full min-w-0">
         {open ? (
-          <DocumentPicker value={documentId} onSelect={setDocumentId} />
+          <DocumentPicker
+            loanId={loanId}
+            value={documentId}
+            onSelect={setDocumentId}
+          />
         ) : (
           <button
             type="button"
@@ -55,18 +63,27 @@ export function TermFields({
 }
 
 function DocumentPicker({
+  loanId,
   value,
   onSelect,
 }: {
+  loanId?: string;
   value: string;
   onSelect: (id: string) => void;
 }) {
   const docs = useDocuments({ archived: false, status: "done" });
+  const links = useLoanFiles(!!loanId);
+  const related = loanId
+    ? (links.data?.filter((f) => f.available && f.loan_id === loanId) ?? [])
+    : [];
   const files =
     docs.data?.pages
       .flatMap((page) => page.items)
       .filter(
-        (file) => file.mime_type === "application/pdf" && !file.archived_at,
+        (file) =>
+          file.mime_type === "application/pdf" &&
+          !file.archived_at &&
+          !(loanId && links.data?.some((f) => f.document_id === file.id)),
       ) ?? [];
   return (
     <>
@@ -82,10 +99,21 @@ function DocumentPicker({
           onChange={(event) => onSelect(event.target.value)}
         >
           <option value="">Bez osobnego dokumentu</option>
-          {value && !files.some((file) => file.id === value) && (
-            <option value={value} disabled>
-              Dokument poza listą. Wybierz ponownie.
-            </option>
+          {value &&
+            !related.some((f) => f.document_id === value) &&
+            !files.some((file) => file.id === value) && (
+              <option value={value} disabled>
+                Dokument poza listą. Wybierz ponownie.
+              </option>
+            )}
+          {related.length > 0 && (
+            <optgroup label="Przypisane do kredytu">
+              {related.map((f) => (
+                <option key={f.id} value={f.document_id}>
+                  {fileLabel(f.ordinal)} · {f.name}
+                </option>
+              ))}
+            </optgroup>
           )}
           {files.map((file) => (
             <option key={file.id} value={file.id}>
@@ -100,6 +128,7 @@ function DocumentPicker({
       ) : docs.isPending ? (
         <p>Pobieranie dokumentów…</p>
       ) : (
+        !related.length &&
         !files.length && <p>Brak gotowych plików PDF na pobranych stronach.</p>
       )}
       {docs.hasNextPage && (
