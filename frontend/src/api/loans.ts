@@ -51,6 +51,11 @@ export type LoanInstallment = {
     description: string;
     token: string;
   } | null;
+  payment_proposal?: {
+    transfers: LoanCandidate[];
+    total_pln: number;
+    token: string | null;
+  } | null;
   payment_ambiguous?: boolean;
   bank_number?: number | null;
   schedule_revision_id?: string | null;
@@ -251,17 +256,22 @@ export function useLinkLoanPayment() {
       installmentId,
       transactionId,
       matchToken,
+      additionalTransactionIds,
     }: {
       loanId: string;
       installmentId: string;
       transactionId: string;
       matchToken?: string;
+      additionalTransactionIds?: string[];
     }) =>
       (
         await api.post<LoanDetail>(
           `/finance/loans/${loanId}/installments/${installmentId}/payments`,
           {
             transaction_id: transactionId,
+            ...(additionalTransactionIds?.length
+              ? { additional_transaction_ids: additionalTransactionIds }
+              : {}),
             ...(matchToken ? { match_token: matchToken } : {}),
           },
         )

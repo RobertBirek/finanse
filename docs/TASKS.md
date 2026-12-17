@@ -2,11 +2,17 @@
 
 Backlog zadań ze statusami.
 
+## P11 — Przesunięte i dzielone spłaty — 2026-12-17
+
+- [x] Uwzględnić weekendy oraz polskie święta i zachować pierwszeństwo dokładnych dopasowań.
+- [x] Pokazać sumę wpłat, niedopłatę lub nadwyżkę i umożliwić potwierdzenie całej grupy.
+- [ ] Sprawdzić w CI na PostgreSQL atomowość, ponowienie i izolację właścicieli.
+
 ## P10 — Uzgadnianie rat — 2026-12-17
 
 - [x] Wyszukać dokładne dopasowanie przelewu do niespłaconej części raty.
 - [x] Wymagać potwierdzenia, pozostawić niejednoznaczne przypadki do ręcznej decyzji.
-- [ ] Potwierdzić w CI na PostgreSQL ponowienie zapisu i odrzucenie nieaktualnego dopasowania.
+- [x] Potwierdzić w CI na PostgreSQL ponowienie zapisu i odrzucenie nieaktualnego dopasowania.
 
 ## P9 — Porównanie warunków kredytu — 2026-12-17
 

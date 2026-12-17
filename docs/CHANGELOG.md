@@ -2,6 +2,11 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-17 — Kilka wpłat na jedną ratę
+
+- W widoku kredytów można potwierdzić kilka przelewów naraz. Dla terminu w dzień wolny aplikacja sprawdza także sąsiednie dni robocze.
+- Przed potwierdzeniem widać daty, sumę i pozostałą kwotę. Przelewy przekraczające należność wymagają ręcznej oceny.
+
 ## [Nie wydano] — 2026-12-17 — Uzgadnianie rat
 
 ### Added

@@ -32,7 +32,7 @@ export async function loanFixtures(
     detailError?: boolean;
     dueDate?: string;
     importedSchedule?: boolean;
-    reconciliation?: "unique" | "ambiguous";
+    reconciliation?: "unique" | "ambiguous" | "group" | "short" | "excess";
   } = {},
 ) {
   const api = await fixtures(page);
@@ -49,19 +49,32 @@ export async function loanFixtures(
     amount_pln: 100000,
     description: "Przelew raty",
   };
-  const availableCandidates = options.reconciliation
-    ? [exact]
-    : options.paginated
+  const proposal =
+    options.reconciliation === "group"
       ? [
-          ...candidates,
-          ...Array.from({ length: 19 }, (_, index) => ({
-            transaction_id: `74000000-0000-0000-0000-${String(index + 3).padStart(12, "0")}`,
-            transaction_date: "2026-10-16",
-            description: `Dodatkowa płatność ${index + 3}`,
-            amount_pln: 40000,
-          })),
+          { ...candidates[0], transaction_date: "2026-10-16" },
+          { ...candidates[1], transaction_date: "2026-10-19" },
         ]
-      : candidates;
+      : options.reconciliation === "short"
+        ? [candidates[0]]
+        : options.reconciliation === "excess"
+          ? [{ ...exact, amount_pln: 100001 }]
+          : null;
+  const availableCandidates =
+    proposal ??
+    (options.reconciliation
+      ? [exact]
+      : options.paginated
+        ? [
+            ...candidates,
+            ...Array.from({ length: 19 }, (_, index) => ({
+              transaction_id: `74000000-0000-0000-0000-${String(index + 3).padStart(12, "0")}`,
+              transaction_date: "2026-10-16",
+              description: `Dodatkowa płatność ${index + 3}`,
+              amount_pln: 40000,
+            })),
+          ]
+        : candidates);
   const payments: Array<{
     id: string;
     transaction_id: string;
@@ -124,6 +137,17 @@ export async function loanFixtures(
                       transaction_id: exact.transaction_id,
                       description: exact.description,
                       token: "b".repeat(64),
+                    }
+                  : null,
+              payment_proposal:
+                proposal && !paid
+                  ? {
+                      transfers: proposal,
+                      total_pln: proposal.reduce((n, t) => n + t.amount_pln, 0),
+                      token:
+                        options.reconciliation === "excess"
+                          ? null
+                          : "c".repeat(64),
                     }
                   : null,
               payment_ambiguous: options.reconciliation === "ambiguous",
@@ -238,19 +262,25 @@ export async function loanFixtures(
           status: 409,
           json: { detail: "Płatność jest już powiązana." },
         });
-      const body = request.postDataJSON() as { transaction_id: string };
-      const found = availableCandidates.find(
-        (c) => c.transaction_id === body.transaction_id,
-      );
-      expect(found).toBeDefined();
-      if (
-        found &&
-        !payments.some((p) => p.transaction_id === found.transaction_id)
-      )
-        payments.push({
-          id: `75000000-0000-0000-0000-${String(nextLink++).padStart(12, "0")}`,
-          ...found,
-        });
+      const body = request.postDataJSON() as {
+        transaction_id: string;
+        additional_transaction_ids?: string[];
+      };
+      for (const id of [
+        body.transaction_id,
+        ...(body.additional_transaction_ids ?? []),
+      ]) {
+        const found = availableCandidates.find((c) => c.transaction_id === id);
+        expect(found).toBeDefined();
+        if (
+          found &&
+          !payments.some((p) => p.transaction_id === found.transaction_id)
+        )
+          payments.push({
+            id: `75000000-0000-0000-0000-${String(nextLink++).padStart(12, "0")}`,
+            ...found,
+          });
+      }
       return route.fulfill({ json: detail() });
     }
     const unlink = path.match(/\/payments\/([a-f0-9-]+)$/);

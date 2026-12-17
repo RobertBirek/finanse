@@ -44,8 +44,30 @@ class LoanInstallmentUpdate(BaseModel):
 
 
 class LoanPaymentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     transaction_id: uuid.UUID
     match_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    additional_transaction_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_group(self) -> "LoanPaymentCreate":
+        ids = [self.transaction_id, *self.additional_transaction_ids]
+        if len(ids) != len(set(ids)) or (len(ids) > 1 and self.match_token is None):
+            raise ValueError("A group requires unique transfers and confirmation")
+        return self
+
+
+class LoanPaymentCandidate(BaseModel):
+    transaction_id: uuid.UUID
+    transaction_date: dt.date
+    description: str
+    amount_pln: int
+
+
+class PaymentProposal(BaseModel):
+    transfers: list[LoanPaymentCandidate]
+    total_pln: int
+    token: str | None
 
 
 class PaymentMatch(BaseModel):
@@ -74,6 +96,7 @@ class LoanInstallmentResponse(BaseModel):
     payment_status: Literal["unpaid", "partial", "paid"]
     payments: list[LoanPaymentResponse]
     payment_match: PaymentMatch | None = None
+    payment_proposal: PaymentProposal | None = None
     payment_ambiguous: bool = False
     bank_number: int | None = None
     schedule_revision_id: uuid.UUID | None = None
@@ -107,13 +130,6 @@ class LoanDetailResponse(LoanResponse):
     overpayment_options: list[OverpaymentOption] = Field(default_factory=list)
     installments: list[LoanInstallmentResponse]
     active_schedule_revision_id: uuid.UUID | None = None
-
-
-class LoanPaymentCandidate(BaseModel):
-    transaction_id: uuid.UUID
-    transaction_date: dt.date
-    description: str
-    amount_pln: int
 
 
 class LoanPaymentCandidatesResponse(BaseModel):
