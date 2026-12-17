@@ -229,3 +229,32 @@ Migracja 89d13a760bec po 72af304de698 dodaje pustą tabelę
 `loan_document_links`. Klucze obce obejmują identyfikator właściciela.
 Nie ma wstecznego przypisywania dokumentów. Cofnięcie migracji jest
 blokowane przy istniejących powiązaniach. Wymagane osobne wydanie z migracją.
+
+## P9
+
+Audyt z 17 grudnia 2026. Baza `f9a76e1`, trasa `/finances/loans`.
+
+1. **Wysoki priorytet.** Jeżeli umowa podaje prowizję, a aneks tylko stopę,
+   wybór kolejnego pliku zastępuje oba pola w komponencie
+   `frontend/src/components/finance/loans/TermFields.tsx` (wiersze 53–60).
+   W osobnym trybie użytkownik wskazuje dwa przypisane pliki oraz źródło
+   każdego parametru. Zmiana źródła unieważnia potwierdzenie. Scenariusze
+   w `frontend/e2e/loan-documents.spec.ts` obejmują oba symulatory i prowizję 0 zł.
+2. **Wysoki priorytet.** Odczyt pojedynczego PDF w
+   `backend/app/finance/loan_terms.py` (wiersze 183–190) sprawdza właściciela
+   dokumentu. Porównanie wymaga dodatkowo dwóch różnych powiązań z tym samym
+   aktywnym kredytem. GET `/api/finance/loans/{loan_id}/document-comparison`
+   przyjmuje identyfikatory powiązań `first` i `second`. Przed odczytem i po nim
+   sprawdza właściciela, status, archiwizację i skróty. Nieważna para zwraca
+   pustą listę. Odpowiedź ma nagłówek `Cache-Control: no-store`. Testy
+   w `test_comparison.py` obejmują obcego właściciela i odłączenie.
+3. **Średni priorytet.** Data zawarcia, kolejność i kwota początkowa mogą
+   prowadzić do błędnego wyboru parametrów. Widok osobno pokazuje datę
+   wejścia w życie, kwotę udzieloną i pozostały kapitał, gdy tekst PDF
+   zawiera obsługiwaną etykietę. Wartości te nie zastępują danych po racie.
+   Brak rozpoznanej klauzuli nie oznacza braku warunku w umowie.
+
+Obsługiwane są tekstowe PDF, kwoty PLN, stała roczna stopa i kwotowa prowizja
+od nadpłaty. Porównanie nie wykonuje OCR, nie rozstrzyga skuteczności aneksu,
+nie zapisuje wyboru, nie zmienia rat ani księgi. Formularz można uzupełnić
+ręcznie. Kolejny odbiór obejmuje testy PostgreSQL w CI.

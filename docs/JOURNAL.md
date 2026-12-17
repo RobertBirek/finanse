@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-17 — P9 · Porównanie dokumentów kredytu
+
+Po wydaniu P8 z f9a76e1 oba symulatory mogą zestawić dwa wskazane dokumenty.
+Wybór źródła dotyczy tylko formularza. Daty i kapitał z PDF pozostają informacyjne.
+Brak zmian schematu. Ograniczenia i kryteria odbioru opisano w [audycie](audits/2026-12-16-overpayment.md#p9).
+
 ## 2026-12-17 — P8 · Umowy i aneksy
 
 Po wydaniu P7 z e85a994 dodano trwałe przypisania dokumentów. Numery aneksów służą do porządkowania. Obowiązywanie sprawdza właściciel. Przed wydaniem sprawdzić migrację i izolację właścicieli w CI.

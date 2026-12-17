@@ -164,17 +164,21 @@ _FIXED = re.compile(
 )
 
 
+def normalize_clause(raw: str) -> str:
+    line = " ".join(raw.casefold().split())
+    line = _CLAUSE.sub("", line).removesuffix(".")
+    if match := _FIXED.fullmatch(line):
+        line = f"oprocentowanie stałe roczne: {match[1]}"
+    line = re.sub(r"^(.*? za (?:każdą )?nadpłatę(?: kredytu)?) wynosi ", r"\1: ", line)
+    return line
+
+
 def parse_agreement(pages: tuple[str, ...]) -> Terms:
     """Recognize standalone clauses only. Never infer precedence or an effective date."""
     lines = []
     for page in pages:
         for raw in page.splitlines():
-            line = " ".join(raw.casefold().split())
-            line = _CLAUSE.sub("", line).removesuffix(".")
-            if match := _FIXED.fullmatch(line):
-                line = f"oprocentowanie stałe roczne: {match[1]}"
-            line = re.sub(r"^(.*? za (?:każdą )?nadpłatę(?: kredytu)?) wynosi ", r"\1: ", line)
-            lines.append(line)
+            lines.append(normalize_clause(raw))
     if not any(AGREEMENT_HEADER.match(line) for line in lines):
         return Terms(status="unavailable")
     return parse_terms(("\n".join(lines),), None)

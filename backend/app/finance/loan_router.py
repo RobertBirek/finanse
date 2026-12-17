@@ -11,6 +11,7 @@ from app.finance.cashflow import get_cashflow_forecast
 from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
 from app.finance.imports.schemas import CardStatementPlanObservation
+from app.finance.loan_comparison import DocumentTerms, compare_documents
 from app.finance.loan_schedule_projection import ScheduleMutationConflict
 from app.finance.loan_schedule_router import history_routes as schedule_history_routes
 from app.finance.loan_schemas import (
@@ -290,6 +291,19 @@ async def preview_strategy_liquidity(
     except ValueError as error:
         raise HTTPException(422, "Kwoty przekraczają obsługiwany zakres.") from error
     return FundedStrategies(**plans.model_dump(), funding=funding)
+
+
+@router.get("/{loan_id}/document-comparison")
+async def read_comparison(
+    loan_id: uuid.UUID,
+    first: uuid.UUID,
+    second: uuid.UUID,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[DocumentTerms]:
+    response.headers["Cache-Control"] = "no-store"
+    return await compare_documents(db, current_user.id, loan_id, first, second)
 
 
 @router.get("/documents/{document_id}/terms")
