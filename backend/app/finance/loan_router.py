@@ -12,6 +12,7 @@ from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
 from app.finance.imports.schemas import CardStatementPlanObservation
 from app.finance.loan_comparison import DocumentTerms, compare_documents
+from app.finance.loan_reconciliation import StalePaymentMatch
 from app.finance.loan_schedule_projection import ScheduleMutationConflict
 from app.finance.loan_schedule_router import history_routes as schedule_history_routes
 from app.finance.loan_schemas import (
@@ -50,7 +51,7 @@ async def list_card_statement_plans(
 
 
 def _error(error: Exception) -> HTTPException:
-    if isinstance(error, ScheduleMutationConflict):
+    if isinstance(error, (ScheduleMutationConflict, StalePaymentMatch)):
         return HTTPException(409, str(error))
     if isinstance(error, IntegrityError):
         return HTTPException(409, "Loan record conflicts with an existing record")
@@ -89,10 +90,12 @@ async def create_loan(
 
 @router.get("/{loan_id}", response_model=LoanDetailResponse)
 async def get_loan(
+    response: Response,
     loan_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> LoanDetailResponse:
+    response.headers["Cache-Control"] = "no-store"
     loan = await loans.get_loan(db, current_user.id, loan_id)
     if loan is None:
         raise HTTPException(404, "Loan not found")
@@ -180,7 +183,12 @@ async def link_payment(
 ) -> LoanDetailResponse:
     try:
         detail = await loans.link_loan_payment(
-            db, current_user.id, loan_id, installment_id, data.transaction_id
+            db,
+            current_user.id,
+            loan_id,
+            installment_id,
+            data.transaction_id,
+            match_token=data.match_token,
         )
     except (ValueError, LookupError, IntegrityError) as error:
         raise _error(error)

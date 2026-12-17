@@ -45,6 +45,13 @@ class LoanInstallmentUpdate(BaseModel):
 
 class LoanPaymentCreate(BaseModel):
     transaction_id: uuid.UUID
+    match_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class PaymentMatch(BaseModel):
+    transaction_id: uuid.UUID
+    description: str
+    token: str
 
 
 class LoanPaymentResponse(BaseModel):
@@ -66,6 +73,8 @@ class LoanInstallmentResponse(BaseModel):
     remaining_pln: int
     payment_status: Literal["unpaid", "partial", "paid"]
     payments: list[LoanPaymentResponse]
+    payment_match: PaymentMatch | None = None
+    payment_ambiguous: bool = False
     bank_number: int | None = None
     schedule_revision_id: uuid.UUID | None = None
 

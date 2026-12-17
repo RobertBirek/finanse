@@ -2,6 +2,14 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-17 — P10 · Uzgadnianie rat
+
+Po P9 (d104dfb) widok kredytów korzysta z istniejących danych o spłatach.
+Szczegóły aktywnej umowy pobierają kandydatów jednym dodatkowym zapytaniem,
+gdy są niespłacone raty z terminem do dziś. Potwierdzenie ponawia sprawdzenie
+i zapisuje powiązanie bez migracji i zmian w księdze.
+[Audyt i kryteria odbioru](audits/2026-12-17-loan-reconciliation.md).
+
 ## 2026-12-17 — P9 · Porównanie dokumentów kredytu
 
 Po wydaniu P8 z f9a76e1 oba symulatory mogą zestawić dwa wskazane dokumenty.
