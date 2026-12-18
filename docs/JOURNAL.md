@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-18 — P14 · Przygotowanie planu spłaty
+
+Rozszerzono P13 z 7fbce67 o odczyt aktywnych harmonogramów i weryfikację
+rat w prognozie. Ręczne symulacje pozostają dostępne. Bez migracji.
+[Reguły i zakres odbioru](audits/2026-12-18-payoff-preparation.md).
+
 ## 2026-12-18 — P13 · Plan nadpłat z prognozą
 
 Po P12 z 438a70d dodano opcjonalną symulację w widoku kredytów. Korzysta

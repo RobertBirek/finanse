@@ -2,6 +2,11 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-18 — Przygotowanie planu spłaty
+
+- W porównaniu strategii przycisk „Przygotuj mój plan spłaty” sprawdza aktywne umowy i podpowiada warunki z dokumentów.
+- Przy rozbieżnościach widoczny jest powód blokady. Po zmianie danych trzeba ponownie przygotować plan.
+
 ## [Nie wydano] — 2026-12-18 — Plan nadpłat z prognozą
 
 - W porównaniu strategii spłaty można włączyć planowanie z buforem i wydatkami poza prognozą. Wynik pokazuje limit, kolejność nadpłat i oszczędność po prowizjach.

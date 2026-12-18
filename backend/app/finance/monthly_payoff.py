@@ -24,6 +24,7 @@ class MonthlyRequest(Portfolio):
     reserve: Amount
     monthly_expenses: Amount
     confirmed: StrictBool
+    preparation: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @field_validator("confirmed")
     @classmethod

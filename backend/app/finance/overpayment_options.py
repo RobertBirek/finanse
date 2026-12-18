@@ -14,6 +14,8 @@ def schedule_options(
     installments: list[LoanInstallmentResponse],
     sources: dict[uuid.UUID, LoanScheduleMembership],
     today: date,
+    *,
+    include_paid_month: bool = False,
 ) -> list[OverpaymentOption]:
     revision = loan.active_schedule_revision_id
     if (
@@ -24,7 +26,8 @@ def schedule_options(
         return []
     # The detail query orders active installments by due date. Walk back from
     # zero to check every projected balance against all later principal rows.
-    future = [i for i in installments if i.due_date >= today]
+    start = today.replace(day=1) if include_paid_month else today
+    future = [i for i in installments if i.due_date >= start]
     options: list[OverpaymentOption] = []
     remaining = 0
     following: LoanScheduleMembership | None = None

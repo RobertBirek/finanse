@@ -1,3 +1,5 @@
+import { isAxiosError } from "axios";
+import { PreparationReview } from "./PreparationReview";
 import { TermFields } from "./TermFields";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LoanDetail } from "../../../api/loans";
@@ -5,6 +7,8 @@ import { parsePlnToGrosze } from "../../../api/financeHelpers";
 import {
   previewStrategies,
   previewMonthly,
+  preparePlan,
+  type Preparation,
   type MonthlyPlan,
   type Strategies,
   type Debt,
@@ -44,13 +48,135 @@ function sources(loans: LoanDetail[], month: string) {
   );
 }
 
+function preparedSources(draft: Preparation) {
+  return draft.loans.flatMap(({ id, name, revision, option }) =>
+    revision && option
+      ? [
+          {
+            key: JSON.stringify([id, revision, option]),
+            id,
+            name,
+            revision,
+            option,
+          },
+        ]
+      : [],
+  );
+}
+
 export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
-  const [monthly, setMonthly] = useState(false);
-  const confirmation = useRef<HTMLInputElement>(null);
-  const [month, setMonth] = useState(() => localTodayIso().slice(0, 7));
-  const [rows, setRows] = useState(initial);
-  const next = useRef(3);
+  const [draft, setDraft] = useState<Preparation | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const automatic = !!draft?.token;
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  function reset() {
+    request.current?.abort();
+    setError("");
+    setPreparing(false);
+    setDraft(null);
+    setExpired(false);
+    setResetKey((key) => key + 1);
+  }
+  async function prepare() {
+    setError("");
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setPreparing(true);
+    if (automatic) setExpired(true);
+    try {
+      const data = await preparePlan(controller.signal);
+      if (controller.signal.aborted) return;
+      setDraft(data);
+      setExpired(false);
+      setResetKey((key) => key + 1);
+    } catch {
+      if (!controller.signal.aborted)
+        setError("Nie udało się przygotować planu. Spróbuj ponownie.");
+    } finally {
+      if (!controller.signal.aborted) setPreparing(false);
+    }
+  }
+  return (
+    <details className="card mt-4">
+      <summary className="cursor-pointer font-semibold">
+        Porównaj strategie spłaty
+      </summary>
+      <p className="my-3 text-sm">
+        Lawina kieruje nadwyżkę na najwyższe oprocentowanie, a śnieżna kula na
+        najmniejszy pozostały kapitał. Porównaj je ze spłatą bez nadpłat.
+      </p>
+      <button
+        type="button"
+        className="btn-primary"
+        disabled={preparing}
+        onClick={prepare}
+      >
+        {preparing ? "Sprawdzanie rat…" : "Przygotuj mój plan spłaty"}
+      </button>
+      {draft && (
+        <button className="btn-secondary ml-2" type="button" onClick={reset}>
+          Wróć do trybu ręcznego
+        </button>
+      )}
+      {!draft && (
+        <p className="my-2 text-sm">
+          Gotowy plan zastąpi wpisy w formularzu. Symulacja nie zapisuje zmian
+          ani nie zleca płatności.
+        </p>
+      )}
+      {draft && !expired && <PreparationReview draft={draft} />}
+      {expired && !preparing && (
+        <p role="alert">
+          Dane planu uległy zmianie lub wymagają odświeżenia. Przygotuj plan
+          ponownie.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {(!draft || automatic) && !expired && (
+        <StrategyForm
+          key={resetKey}
+          loans={loans}
+          draft={draft}
+          reset={reset}
+          onExpired={() => setExpired(true)}
+          preparing={preparing}
+        />
+      )}
+    </details>
+  );
+}
+
+function StrategyForm({
+  loans,
+  draft,
+  reset,
+  onExpired,
+  preparing,
+}: {
+  loans: LoanDetail[];
+  draft: Preparation | null;
+  reset: () => void;
+  onExpired: () => void;
+  preparing: boolean;
+}) {
+  const automatic = !!draft;
+  const [monthly, setMonthly] = useState(automatic);
+  const confirmation = useRef<HTMLInputElement>(null);
+  const [month, setMonth] = useState(
+    () => draft?.today.slice(0, 7) ?? localTodayIso().slice(0, 7),
+  );
+  const [rows, setRows] = useState(() =>
+    draft
+      ? preparedSources(draft).map((s, i) => ({ id: i + 1, source: s.key }))
+      : initial,
+  );
+  const next = useRef(3);
+
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -59,7 +185,9 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     monthlyPlan?: MonthlyPlan;
     names: string[];
   } | null>(null);
-  const available = sources(loans, month);
+  const available = draft?.token
+    ? preparedSources(draft)
+    : sources(loans, month);
   const selected = rows.map((row) =>
     available.find((s) => s.key === row.source),
   );
@@ -70,6 +198,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
       confirmation.current.checked = false;
     request.current?.abort();
     setPending(false);
+
     setError("");
     setResult(null);
   }
@@ -78,6 +207,8 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
   }, [stale]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (preparing) return;
+
     clear(false);
     const form = new FormData(event.currentTarget);
     const read = (name: string) => String(form.get(name) ?? "").trim();
@@ -127,7 +258,13 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
         if (expenses === null || reserve === null || !read("confirmed"))
           return setError("Sprawdź bufor, wydatki i potwierdzenie.");
         const monthlyPlan = await previewMonthly(
-          { ...input, reserve, monthly_expenses: expenses, confirmed: true },
+          {
+            ...input,
+            reserve,
+            monthly_expenses: expenses,
+            confirmed: true,
+            preparation: draft?.token ?? undefined,
+          },
           controller.signal,
         );
         if (!controller.signal.aborted)
@@ -139,7 +276,16 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
         );
         if (!controller.signal.aborted) setResult({ plans, names });
       }
-    } catch {
+    } catch (reason) {
+      if (
+        !controller.signal.aborted &&
+        automatic &&
+        isAxiosError(reason) &&
+        reason.response?.status === 409
+      ) {
+        onExpired();
+        return;
+      }
       if (!controller.signal.aborted)
         setError(
           "Nie udało się porównać strategii. Sprawdź kwoty, okresy i liczbę umów.",
@@ -149,23 +295,9 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     }
   }
   return (
-    <details className="card mt-4">
-      <summary className="cursor-pointer font-semibold">
-        Porównaj strategie spłaty
-      </summary>
-      <p className="my-3 text-sm">
-        Lawina kieruje nadwyżkę na najwyższe oprocentowanie, a śnieżna kula na
-        najmniejszy pozostały kapitał. Porównaj je ze spłatą bez nadpłat.
-      </p>
+    <>
       <form
-        key={resetKey}
-        onReset={() => {
-          clear();
-          setMonth(localTodayIso().slice(0, 7));
-          setRows(initial);
-          setMonthly(false);
-          setResetKey((key) => key + 1);
-        }}
+        onReset={reset}
         onSubmit={submit}
         onChange={(event) => clear(event.target !== confirmation.current)}
         autoComplete="off"
@@ -176,6 +308,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
             Miesiąc ostatniej opłaconej raty
             <input
               type="month"
+              readOnly={automatic}
               required
               className="input mt-1 w-full"
               value={month}
@@ -195,21 +328,25 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
             />
           </label>
         </div>
-        <p>
-          Wybierz wspólny miesiąc po opłaceniu rat. Symulacja zaczyna się w
-          kolejnym miesiącu.
-        </p>
-        <button
-          type="button"
-          className={monthly ? "btn-primary" : "btn-secondary"}
-          aria-pressed={monthly}
-          onClick={() => {
-            clear();
-            setMonthly(!monthly);
-          }}
-        >
-          Planuj nadpłaty z prognozą
-        </button>
+        {!automatic && (
+          <>
+            <p>
+              Wybierz wspólny miesiąc po opłaceniu rat. Symulacja zaczyna się w
+              kolejnym miesiącu.
+            </p>
+            <button
+              type="button"
+              className={monthly ? "btn-primary" : "btn-secondary"}
+              aria-pressed={monthly}
+              onClick={() => {
+                clear();
+                setMonthly(!monthly);
+              }}
+            >
+              Planuj nadpłaty z prognozą
+            </button>
+          </>
+        )}
         <label className="block">
           Bufor przy odkładaniu na nadpłaty{" "}
           {monthly ? "(zł)" : "(zł, opcjonalnie)"}
@@ -262,6 +399,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
                 <label className="min-w-0 sm:col-span-2">
                   Źródło kapitału
                   <select
+                    disabled={automatic}
                     value={source}
                     className="input mt-1 w-full"
                     onChange={(e) =>
@@ -327,9 +465,14 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
                     className="input mt-1 w-full"
                   />
                 </label>
-                <TermFields key={source} source={current} suffix={String(id)} />
+                <TermFields
+                  key={source}
+                  source={current}
+                  automatic={automatic}
+                  suffix={String(id)}
+                />
               </div>
-              {rows.length > 2 && (
+              {!automatic && rows.length > 2 && (
                 <button
                   type="button"
                   className="btn-secondary mt-3"
@@ -344,16 +487,18 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
             </fieldset>
           );
         })}
-        <button
-          className="btn-secondary"
-          type="button"
-          onClick={() => {
-            clear();
-            setRows([...rows, { id: next.current++, source: "" }]);
-          }}
-        >
-          Dodaj kredyt
-        </button>
+        {!automatic && (
+          <button
+            className="btn-secondary"
+            type="button"
+            onClick={() => {
+              clear();
+              setRows([...rows, { id: next.current++, source: "" }]);
+            }}
+          >
+            Dodaj kredyt
+          </button>
+        )}
         <p>
           Równe raty w PLN, stała stopa, miesiące 30/360. Po wymaganych ratach
           nadpłata skraca okres. Prowizja jest stała za każdą nadpłatę. Gdy
@@ -361,7 +506,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
           niewykorzystana. Nie przenosimy jej na kolejny miesiąc. Przy remisie
           decyduje kolejność na liście. Dane służą tylko do obliczeń.
         </p>
-        {selected.some(Boolean) && (
+        {!automatic && selected.some(Boolean) && (
           <label key={JSON.stringify(rows)} className="block">
             <input type="checkbox" required /> Potwierdzam terminową spłatę do
             wskazanych rat w harmonogramach i sprawdzenie stóp oraz prowizji.
@@ -383,11 +528,12 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
         {stale && (
           <p role="alert">Harmonogram się zmienił. Wybierz źródło ponownie.</p>
         )}
+
         {error && <p role="alert">{error}</p>}
         <button
           type="submit"
           className="btn-primary"
-          disabled={pending || stale}
+          disabled={pending || stale || preparing}
         >
           {pending ? "Obliczanie…" : "Porównaj spłaty"}
         </button>
@@ -403,6 +549,6 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
           <StrategyResults plans={result.plans} names={result.names} />
         )}
       </div>
-    </details>
+    </>
   );
 }

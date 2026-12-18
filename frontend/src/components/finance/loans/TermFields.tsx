@@ -18,10 +18,12 @@ type Terms = {
 
 export function TermFields({
   source,
+  automatic = false,
   suffix = "",
   loanId = source?.id,
 }: {
   source?: ScheduleSource;
+  automatic?: boolean;
   suffix?: string;
   loanId?: string;
 }) {
@@ -32,14 +34,44 @@ export function TermFields({
   );
   const [open, setOpen] = useState(false);
   const [compare, setCompare] = useState(false);
-  const links = useLoanFiles(open && !!loanId);
+  const links = useLoanFiles((open || automatic) && !!loanId);
   const related =
     links.data?.filter((file) => file.available && file.loan_id === loanId) ??
     [];
   const [documentId, setDocumentId] = useState("");
+  const assigned = links.data?.filter((file) => file.loan_id === loanId) ?? [];
+  const hints = schedule.terms;
+  // Only fall back when the schedule supplies neither value. Never merge sources.
+  const fallback =
+    automatic &&
+    !open &&
+    !links.isError &&
+    !schedule.pending &&
+    hints?.status !== "stale" &&
+    hints?.rate_bps == null &&
+    hints?.fee == null &&
+    !hints?.fee_conflict &&
+    !hints?.rate_conflict &&
+    assigned.length === 1 &&
+    related.length === 1
+      ? related[0]
+      : undefined;
+  const selectedId = fallback?.document_id ?? documentId;
   return (
     <>
       <div className="col-span-full min-w-0">
+        {automatic &&
+          !open &&
+          (links.isError ? (
+            <p role="alert">Nie udało się sprawdzić przypisanych dokumentów.</p>
+          ) : fallback ? (
+            <p className="break-words">Źródło warunków · {fallback.name}</p>
+          ) : assigned.length > 1 ? (
+            <p>
+              Przypisano kilka dokumentów. Sprawdź aktualność warunków w umowie
+              i aneksach.
+            </p>
+          ) : null)}
         {open && loanId && (
           <label className="mb-3 block">
             <input
@@ -67,13 +99,18 @@ export function TermFields({
             type="button"
             className="btn-secondary"
             disabled={schedule.pending || schedule.terms?.status === "stale"}
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setDocumentId(selectedId);
+              setOpen(true);
+            }}
           >
             Odczytaj umowę lub aneks
           </button>
         )}
       </div>
-      {compare && loanId ? (
+      {automatic && links.isPending ? (
+        <p role="status">Sprawdzanie dokumentów…</p>
+      ) : compare && loanId ? (
         <ComparisonFields
           key={JSON.stringify([loanId, related.map((file) => file.id)])}
           loanId={loanId}
@@ -84,8 +121,8 @@ export function TermFields({
         />
       ) : (
         <Fields
-          key={documentId}
-          documentId={documentId}
+          key={selectedId}
+          documentId={selectedId}
           schedule={schedule}
           hasSchedule={!!source}
           suffix={suffix}
