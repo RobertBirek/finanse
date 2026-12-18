@@ -4,10 +4,13 @@ import type { LoanDetail } from "../../../api/loans";
 import { parsePlnToGrosze } from "../../../api/financeHelpers";
 import {
   previewStrategies,
+  previewMonthly,
+  type MonthlyPlan,
   type Strategies,
   type Debt,
 } from "../../../api/repaymentStrategy";
 import { localTodayIso, formatCalendarDate } from "../../../lib/date";
+import { MonthlyResults } from "./MonthlyResults";
 import { StrategyResults } from "./StrategyResults";
 
 type Row = { id: number; source: string };
@@ -42,6 +45,8 @@ function sources(loans: LoanDetail[], month: string) {
 }
 
 export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
+  const [monthly, setMonthly] = useState(false);
+  const confirmation = useRef<HTMLInputElement>(null);
   const [month, setMonth] = useState(() => localTodayIso().slice(0, 7));
   const [rows, setRows] = useState(initial);
   const next = useRef(3);
@@ -50,7 +55,8 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<{
-    plans: Strategies;
+    plans: Strategies | null;
+    monthlyPlan?: MonthlyPlan;
     names: string[];
   } | null>(null);
   const available = sources(loans, month);
@@ -59,7 +65,9 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
   );
   const stale = rows.some((row, i) => row.source && !selected[i]);
   useEffect(() => () => request.current?.abort(), []);
-  function clear() {
+  function clear(resetConfirmation = true) {
+    if (resetConfirmation && confirmation.current)
+      confirmation.current.checked = false;
     request.current?.abort();
     setPending(false);
     setError("");
@@ -70,7 +78,7 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
   }, [stale]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    clear();
+    clear(false);
     const form = new FormData(event.currentTarget);
     const read = (name: string) => String(form.get(name) ?? "").trim();
     const budget = parsePlnToGrosze(read("budget"), true);
@@ -113,16 +121,24 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     request.current = controller;
     setPending(true);
     try {
-      const plans = await previewStrategies(
-        {
-          start_month: month,
-          budget,
-          loans: debts,
-          ...(reserve === null ? {} : { reserve }),
-        },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) setResult({ plans, names });
+      const input = { start_month: month, budget, loans: debts };
+      if (monthly) {
+        const expenses = parsePlnToGrosze(read("monthly_expenses"), true);
+        if (expenses === null || reserve === null || !read("confirmed"))
+          return setError("Sprawdź bufor, wydatki i potwierdzenie.");
+        const monthlyPlan = await previewMonthly(
+          { ...input, reserve, monthly_expenses: expenses, confirmed: true },
+          controller.signal,
+        );
+        if (!controller.signal.aborted)
+          setResult({ plans: monthlyPlan.plans, monthlyPlan, names });
+      } else {
+        const plans = await previewStrategies(
+          { ...input, ...(reserve === null ? {} : { reserve }) },
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setResult({ plans, names });
+      }
     } catch {
       if (!controller.signal.aborted)
         setError(
@@ -147,10 +163,11 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
           clear();
           setMonth(localTodayIso().slice(0, 7));
           setRows(initial);
+          setMonthly(false);
           setResetKey((key) => key + 1);
         }}
         onSubmit={submit}
-        onChange={clear}
+        onChange={(event) => clear(event.target !== confirmation.current)}
         autoComplete="off"
         className="space-y-4 text-sm"
       >
@@ -182,19 +199,57 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
           Wybierz wspólny miesiąc po opłaceniu rat. Symulacja zaczyna się w
           kolejnym miesiącu.
         </p>
+        <button
+          type="button"
+          className={monthly ? "btn-primary" : "btn-secondary"}
+          aria-pressed={monthly}
+          onClick={() => {
+            clear();
+            setMonthly(!monthly);
+          }}
+        >
+          Planuj nadpłaty z prognozą
+        </button>
         <label className="block">
-          Bufor przy odkładaniu na nadpłaty (zł, opcjonalnie)
+          Bufor przy odkładaniu na nadpłaty{" "}
+          {monthly ? "(zł)" : "(zł, opcjonalnie)"}
           <input
             name="reserve"
+            required={monthly}
             className="input mt-1 block w-full sm:max-w-xs"
             inputMode="decimal"
           />
         </label>
-        <p>
-          Wpisz bufor lub 0, aby sprawdzić, czy możesz dziś odłożyć nadpłaty z
-          pierwszego miesiąca wraz z prowizjami. Prognoza obejmuje konta
-          budżetowe do najbliższej wypłaty. Puste pole pomija odczyt budżetu.
-        </p>
+        {monthly ? (
+          <>
+            <label className="block">
+              Miesięczne wydatki poza prognozą (zł)
+              <input
+                required
+                name="monthly_expenses"
+                inputMode="decimal"
+                className="input mt-1 block w-full sm:max-w-xs"
+              />
+            </label>
+            <p>
+              Po opłaceniu rat za bieżący miesiąc odłożymy w symulacji tę kwotę
+              na każdy miesiąc prognozy, także na resztę bieżącego i ostatni
+              niepełny miesiąc. Wpisz 0, jeśli prognoza zawiera wszystkie
+              wydatki.
+            </p>
+            <p>
+              Sprawdzimy salda kont budżetowych na początku i końcu każdego
+              dnia. Kwotę na nadpłaty rezerwujemy od pierwszego dnia każdego
+              kolejnego pełnego miesiąca. Symulacja nie zleca płatności.
+            </p>
+          </>
+        ) : (
+          <p>
+            Wpisz bufor lub 0, aby sprawdzić, czy możesz dziś odłożyć nadpłaty z
+            pierwszego miesiąca wraz z prowizjami. Prognoza obejmuje konta
+            budżetowe do najbliższej wypłaty. Puste pole pomija odczyt budżetu.
+          </p>
+        )}
         {rows.map(({ id, source }, i) => {
           const current = selected[i];
           return (
@@ -312,6 +367,19 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
             wskazanych rat w harmonogramach i sprawdzenie stóp oraz prowizji.
           </label>
         )}
+        {monthly && (
+          <label className="block">
+            <input
+              ref={confirmation}
+              type="checkbox"
+              name="confirmed"
+              required
+            />{" "}
+            Potwierdzam kapitały, stopy, prowizje i spłatę rat za bieżący
+            miesiąc. Potwierdzam też prognozowane wpływy i wydatki. Prognoza
+            zawiera wszystkie przyszłe raty w jej okresie, każdą dokładnie raz.
+          </label>
+        )}
         {stale && (
           <p role="alert">Harmonogram się zmienił. Wybierz źródło ponownie.</p>
         )}
@@ -328,7 +396,12 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
         </button>
       </form>
       <div aria-live="polite">
-        {!stale && result && <StrategyResults {...result} />}
+        {!stale && result?.monthlyPlan && (
+          <MonthlyResults plan={result.monthlyPlan} names={result.names} />
+        )}
+        {!stale && result?.plans && (
+          <StrategyResults plans={result.plans} names={result.names} />
+        )}
       </div>
     </details>
   );

@@ -51,3 +51,33 @@ export async function previewStrategies(
     )
   ).data;
 }
+
+export type MonthlyPlan = {
+  issue: "month" | "incomplete" | "excluded" | "reserve" | "shortfall" | null;
+  through: string | null;
+  limiting_day: string | null;
+  months: number;
+  limit: number | null;
+  plans: Strategies | null;
+  choice: "baseline" | "avalanche" | "snowball" | null;
+  interest_saved: number | null;
+  payments: { month: string; loan: number; principal: number; fee: number }[];
+};
+
+export async function previewMonthly(
+  input: {
+    start_month: string;
+    budget: number;
+    loans: Debt[];
+    reserve: number;
+    monthly_expenses: number;
+    confirmed: boolean;
+  },
+  signal: AbortSignal,
+) {
+  return (
+    await api.post<MonthlyPlan>("/finance/loans/strategies/monthly", input, {
+      signal,
+    })
+  ).data;
+}

@@ -1,5 +1,6 @@
 """PLN portfolio scenarios at month boundaries, without account or ledger access."""
 
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
@@ -22,6 +23,20 @@ class Portfolio(BaseModel):
     start_month: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
     budget: Amount
     loans: list[Debt] = Field(min_length=2, max_length=settings.LOAN_STRATEGY_MAX_LOANS)
+
+
+class Extra(BaseModel):
+    month: str
+    loan: int
+    principal: Positive
+    fee: Amount
+
+
+@dataclass
+class ExtraWindow:
+    months: int
+    limit: int
+    payments: dict[str, list[Extra]] = field(default_factory=dict)
 
 
 class Shortfall(BaseModel):
@@ -58,7 +73,10 @@ def _month(start: str, offset: int) -> str:
 
 
 def _simulate(
-    data: Portfolio, payments: list[int], mode: Literal["baseline", "avalanche", "snowball"]
+    data: Portfolio,
+    payments: list[int],
+    mode: Literal["baseline", "avalanche", "snowball"],
+    window: ExtraWindow | None = None,
 ) -> Completed | Shortfall:
     loans = data.loans
     balances = [loan.principal for loan in loans]
@@ -83,7 +101,12 @@ def _simulate(
                 payoff.append(Payoff(loan=i, month=month))
         if available < 0:
             return Shortfall(month=month, missing=-available)
+        if mode == "baseline" and window is not None and step <= window.months:
+            # A constant cap must fit after required payments even without early closures.
+            window.limit = min(window.limit, available)
         if mode != "baseline":
+            if window is not None:
+                available = min(available, window.limit) if step <= window.months else 0
             active = [i for i, balance in enumerate(balances) if balance]
             # Stable sort breaks ties by form order. Never skip the priority loan.
             for i in sorted(
@@ -95,6 +118,10 @@ def _simulate(
                     break
                 if first_extra is None:
                     first_extra = i
+                if window is not None:
+                    window.payments.setdefault(mode, []).append(
+                        Extra(month=month, loan=i, principal=extra, fee=fee)
+                    )
                 balances[i] -= extra
                 if step == 1:
                     first_month_extra += extra + fee
@@ -115,12 +142,12 @@ def _simulate(
     raise ValueError("Unpaid balance after maturity")
 
 
-def compare_strategies(data: Portfolio) -> Strategies:
+def compare_strategies(data: Portfolio, *, window: ExtraWindow | None = None) -> Strategies:
     _month(data.start_month, 0)
     payments = [monthly_payment(x.principal, x.rate_bps, x.months) for x in data.loans]
-    base = _simulate(data, payments, "baseline")
-    avalanche = _simulate(data, payments, "avalanche")
-    snowball = _simulate(data, payments, "snowball")
+    base = _simulate(data, payments, "baseline", window)
+    avalanche = _simulate(data, payments, "avalanche", window)
+    snowball = _simulate(data, payments, "snowball", window)
     if isinstance(base, Completed):
         for result in (avalanche, snowball):
             if isinstance(result, Completed):

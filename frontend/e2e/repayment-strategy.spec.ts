@@ -176,3 +176,111 @@ test("agreement hints stay in the selected strategy row", async ({ page }) => {
   await expect(first.getByLabel("Prowizja")).toHaveValue("0,00");
   fixtures.assertLoanClean();
 });
+
+test("monthly forecast needs fresh confirmation and hides stale payments", async ({
+  page,
+}) => {
+  const api = await loanFixtures(page, { importedSchedule: true });
+  let hits = 0;
+  await page.route("**/api/finance/loans/strategies/monthly", async (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({
+      confirmed: true,
+      budget: 150000,
+      reserve: 20000,
+      monthly_expenses: hits ? 12500 : 10001,
+    });
+    hits++;
+    const baseline = {
+      end_month: "2031-02",
+      interest: 10000,
+      fees: 0,
+      total: 1210000,
+      savings: null,
+      payoff: [
+        { loan: 1, month: "2031-01" },
+        { loan: 0, month: "2031-02" },
+      ],
+      first_month_extra_with_fees: 0,
+      first_extra: null,
+    };
+    const avalanche = {
+      ...baseline,
+      interest: 8000,
+      fees: 500,
+      total: 1208500,
+      savings: 1500,
+      first_month_extra_with_fees: 20500,
+      first_extra: 0,
+    };
+    await route.fulfill({
+      json:
+        hits === 1
+          ? {
+              issue: null,
+              through: "2030-03-15",
+              months: 2,
+              limit: 20500,
+              limiting_day: "2030-03-10",
+              plans: { baseline, avalanche, snowball: baseline },
+              choice: "avalanche",
+              interest_saved: 2000,
+              payments: [
+                { month: "2030-01", loan: 0, principal: 20000, fee: 500 },
+              ],
+            }
+          : { issue: "excluded", plans: null },
+    });
+  });
+  await page.addInitScript(
+    (theme) => localStorage.setItem("advisor-theme", theme),
+    page.viewportSize()!.width < 600 ? "dark" : "light",
+  );
+  await page.goto("/finances/loans");
+  const panel = page
+    .locator("details")
+    .filter({ hasText: "Porównaj strategie spłaty" });
+  await panel.locator("summary").click();
+  await panel.getByText("Planuj nadpłaty z prognozą").click();
+  await panel.getByLabel("Budżet miesięczny").fill("1500");
+  await panel.getByLabel("Bufor przy odkładaniu").fill("200");
+  const expenses = panel.getByLabel("Miesięczne wydatki");
+  await expenses.fill("100,01");
+  for (const i of [1, 2]) {
+    const row = panel.getByRole("group", { name: "Kredyt " + i });
+    await row.getByLabel("Kapitał po racie").fill(i === 1 ? "10000" : "2000");
+    await row.getByLabel("Pozostałe raty").fill("12");
+    await row.getByLabel("Stopa roczna").fill(i === 1 ? "8" : "0");
+    await row.getByLabel("Prowizja").fill("5");
+  }
+  const confirm = panel.getByLabel("Potwierdzam kapitały");
+  const submit = panel.getByText("Porównaj spłaty");
+  await submit.click();
+  expect(hits).toBe(0);
+  await confirm.press("Space");
+  await submit.click();
+  const result = panel.getByRole("region", { name: "Plan nadpłat" });
+  await expect(result).toContainText("Najniższy koszt · Lawina");
+  await expect(result).toContainText("po prowizjach 15,00");
+  await expect(result).toContainText(
+    "Kredyt 1 · nadpłata 200,00 zł + prowizja 5,00",
+  );
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await expenses.fill("125");
+  await expect(result).toHaveCount(0);
+  await expect(confirm).not.toBeChecked();
+  await confirm.check();
+  await submit.click();
+  await expect(panel.getByRole("alert")).toContainText(
+    "pomija część zobowiązań",
+  );
+  await expect(result).toHaveCount(0);
+  await panel.getByText("Wyczyść porównanie").click();
+  await expect(expenses).toHaveCount(0);
+  expect(hits).toBe(2);
+  api.assertLoanClean();
+});

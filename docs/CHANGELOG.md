@@ -2,6 +2,11 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-18 — Plan nadpłat z prognozą
+
+- W porównaniu strategii spłaty można włączyć planowanie z buforem i wydatkami poza prognozą. Wynik pokazuje limit, kolejność nadpłat i oszczędność po prowizjach.
+- Gdy żadna strategia nie obniża kosztów, symulator wskazuje spłatę bez nadpłat. Nie wykonuje przelewów.
+
 ## [Nie wydano] — 2026-12-18 — Centrum kontroli zadłużenia
 
 - W widoku kredytów zestawiono raty umów i Allegro Pay, zadłużenie kart oraz terminy i zaległości. Można rozwinąć zaległe pozycje i przejść do szczegółów.

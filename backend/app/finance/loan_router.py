@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.finance import loan_documents, loans
-from app.finance.cashflow import get_cashflow_forecast
+from app.finance.cashflow import get_cashflow_forecast, get_planning_forecast
 from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
 from app.finance.imports.schemas import CardStatementPlanObservation
@@ -27,6 +27,7 @@ from app.finance.loan_schemas import (
     LoanUpdate,
 )
 from app.finance.loan_terms import Terms, agreement_terms, schedule_terms
+from app.finance.monthly_payoff import MonthlyPlan, MonthlyRequest, monthly_plan
 from app.finance.overpayment import Assumptions, Comparison, compare
 from app.finance.overpayment_liquidity import (
     LiquidityComparison,
@@ -284,6 +285,22 @@ async def read_schedule_terms(
 ) -> Terms:
     response.headers["Cache-Control"] = "no-store"
     return await schedule_terms(db, current_user.id, loan_id, revision_id)
+
+
+@router.post("/strategies/monthly")
+async def preview_monthly_plan(
+    data: MonthlyRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> MonthlyPlan:
+    response.headers["Cache-Control"] = "no-store"
+    today = _local_today()
+    forecast = await get_planning_forecast(db, current_user.id, today=today)
+    try:
+        return monthly_plan(data, forecast, today)
+    except ValueError as error:
+        raise HTTPException(422, "Sprawdź zakres dat, kwoty i oprocentowanie.") from error
 
 
 @router.post("/strategies/liquidity")
