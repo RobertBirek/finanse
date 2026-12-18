@@ -1,10 +1,12 @@
+import { DebtOverview } from "../components/finance/loans/DebtOverview";
+import { useAccounts } from "../api/finance";
 import { PaymentReview } from "../components/finance/loans/PaymentReview";
 import { LoanDocuments } from "../components/finance/loans/LoanDocuments";
 import { StrategyPreview } from "../components/finance/loans/StrategyPreview";
 import { OverpaymentPreview } from "../components/finance/loans/OverpaymentPreview";
 import { useQueries } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams, useLocation } from "react-router-dom";
 import { useAllegroPay } from "../api/allegroPay";
 import { useCreditCards, type CreditCard } from "../api/creditCards";
 import {
@@ -17,7 +19,7 @@ import { CardPlanDetails } from "../components/finance/CardPlanDetails";
 import { StatementPlan } from "../components/finance/loans/StatementPlan";
 import { PageHeader } from "../components/PageHeader";
 import api from "../lib/api";
-import { formatCalendarDate, localDateIso, localTodayIso } from "../lib/date";
+import { formatCalendarDate, localDateIso, useLocalNow } from "../lib/date";
 import { colorInk, entityColor } from "../lib/financeColors";
 import { AllegroPayDetails } from "./FinanceAllegroPay";
 import { LoanDetails } from "./FinanceLoanSettings";
@@ -36,6 +38,7 @@ const settings = "/settings/finances/loans";
 
 export function FinanceLoans() {
   const [params, setParams] = useSearchParams();
+  const accounts = useAccounts();
   const loans = useLoans();
   const activeLoanDetails = useActiveLoanDetails(loans.data);
   const allegro = useAllegroPay();
@@ -163,8 +166,20 @@ export function FinanceLoans() {
   const error = sources.some(({ queries }) =>
     queries.some((query) => query.isError),
   );
-  const today = localTodayIso();
-  const horizon = new Date();
+  const now = useLocalNow();
+  const today = localDateIso(now);
+  const horizon = new Date(now);
+  const { hash } = useLocation();
+  const selectedKey = selected && selected.kind + selected.id;
+  useEffect(() => {
+    if (hash === "#debt-details" && selectedKey)
+      document
+        .getElementById("debt-details")
+        ?.scrollIntoView?.({ block: "start" });
+  }, [hash, selectedKey]);
+  const details = loans.isError
+    ? []
+    : activeLoanDetails.flatMap((q) => (q.data && !q.isError ? [q.data] : []));
   horizon.setDate(horizon.getDate() + 30);
   const horizonDate = localDateIso(horizon);
   const selectedDetail =
@@ -173,21 +188,19 @@ export function FinanceLoans() {
           (query) => query.data?.id === selected.id && !query.isError,
         )?.data
       : undefined;
-  const upcoming = activeLoanDetails
-    .flatMap(({ data }) =>
-      data
-        ? data.installments
-            .filter(
-              (installment) =>
-                installment.due_date >= today &&
-                installment.due_date <= horizonDate &&
-                installment.payment_status !== "paid",
-            )
-            .map((installment) => ({
-              loanName: data.name,
-              ...installment,
-            }))
-        : [],
+  const upcoming = details
+    .flatMap((data) =>
+      data.installments
+        .filter(
+          (installment) =>
+            installment.due_date >= today &&
+            installment.due_date <= horizonDate &&
+            installment.payment_status !== "paid",
+        )
+        .map((installment) => ({
+          loanName: data.name,
+          ...installment,
+        })),
     )
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
 
@@ -220,22 +233,40 @@ export function FinanceLoans() {
           </Link>
         }
       />
-      {!loans.isError && (
-        <PaymentReview
-          loans={activeLoanDetails.flatMap((q) =>
-            q.data && !q.isError ? [q.data] : [],
-          )}
-        />
+      <DebtOverview
+        loading={
+          loading ||
+          accounts.isLoading ||
+          activeLoanDetails.some((q) => q.isLoading)
+        }
+        incomplete={
+          error || accounts.isError || activeLoanDetails.some((q) => q.isError)
+        }
+        today={today}
+        loans={loans.isError ? [] : (loans.data ?? [])}
+        details={details}
+        accounts={accounts.isError ? [] : (accounts.data ?? [])}
+        profiles={allegro.isError ? [] : (allegro.data ?? [])}
+        cards={cards.isError ? [] : (cards.data ?? [])}
+        cardDetails={cardDetails.flatMap((q) =>
+          q.data && !q.isError ? [q.data] : [],
+        )}
+        observations={statements.data?.length ?? 0}
+      />
+      {accounts.isError && (
+        <button
+          className="btn-secondary mb-4"
+          onClick={() => void accounts.refetch()}
+        >
+          Ponów odczyt rachunków
+        </button>
       )}
+      {!loans.isError && <PaymentReview loans={details} />}
       {loans.data && loans.data.length > 0 && (
         <LoanDocuments loans={loans.data} />
       )}
       <OverpaymentPreview loan={selectedDetail} />
-      <StrategyPreview
-        loans={activeLoanDetails.flatMap((q) =>
-          q.data && !q.isError ? [q.data] : [],
-        )}
-      />
+      <StrategyPreview loans={details} />
       <section className="card mt-4" aria-label="Nadchodzące raty">
         <h2 className="text-lg font-semibold text-white">
           Nadchodzące raty (30 dni)
@@ -334,6 +365,7 @@ export function FinanceLoans() {
       </section>
       {selected ? (
         <section
+          id="debt-details"
           key={`${selected.kind}:${selected.id}`}
           aria-label={`Szczegóły: ${selected.title}`}
         >
@@ -343,7 +375,9 @@ export function FinanceLoans() {
         <p>Wybrane zobowiązanie jest niedostępne. Wybierz inny kafelek.</p>
       ) : !loading && !error ? (
         <p>
-          Brak zobowiązań.{" "}
+          {tiles.length
+            ? "Wybierz kafelek, aby zobaczyć szczegóły."
+            : "Brak umów i planów ratalnych."}{" "}
           <Link className="underline" to={settings}>
             Dodaj umowę w Ustawieniach
           </Link>

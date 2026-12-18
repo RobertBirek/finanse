@@ -2,11 +2,17 @@
 
 Backlog zadań ze statusami.
 
+## P12 — Centrum kontroli zadłużenia — 2026-12-18
+
+- [x] Rozdzielić pozostałe raty, zaległości, dług kart i rachunki bez planu.
+- [x] Wskazać rozbieżności, następne terminy i warunkową datę końca spłat.
+- [x] Dodać testy niepełnych danych i ochrony przed podwójnym liczeniem.
+
 ## P11 — Przesunięte i dzielone spłaty — 2026-12-17
 
 - [x] Uwzględnić weekendy oraz polskie święta i zachować pierwszeństwo dokładnych dopasowań.
 - [x] Pokazać sumę wpłat, niedopłatę lub nadwyżkę i umożliwić potwierdzenie całej grupy.
-- [ ] Sprawdzić w CI na PostgreSQL atomowość, ponowienie i izolację właścicieli.
+- [x] Sprawdzić w CI na PostgreSQL atomowość, ponowienie i izolację właścicieli.
 
 ## P10 — Uzgadnianie rat — 2026-12-17
 

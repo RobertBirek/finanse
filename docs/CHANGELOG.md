@@ -2,6 +2,11 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-18 — Centrum kontroli zadłużenia
+
+- W widoku kredytów zestawiono raty umów i Allegro Pay, zadłużenie kart oraz terminy i zaległości. Można rozwinąć zaległe pozycje i przejść do szczegółów.
+- Przy kompletnych, uzgodnionych planach widoczna jest prognoza końca spłat. W pozostałych przypadkach panel wskazuje przeszkody.
+
 ## [Nie wydano] — 2026-12-17 — Kilka wpłat na jedną ratę
 
 - W widoku kredytów można potwierdzić kilka przelewów naraz. Dla terminu w dzień wolny aplikacja sprawdza także sąsiednie dni robocze.

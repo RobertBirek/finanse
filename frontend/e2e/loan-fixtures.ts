@@ -31,6 +31,7 @@ export async function loanFixtures(
     unlinkConflict?: boolean;
     detailError?: boolean;
     dueDate?: string;
+    ledgerBalance?: number;
     importedSchedule?: boolean;
     reconciliation?: "unique" | "ambiguous" | "group" | "short" | "excess";
   } = {},
@@ -111,7 +112,7 @@ export async function loanFixtures(
       payment_account_id: account.id,
       is_active: true,
       currency: "PLN",
-      ledger_balance_pln: -300000,
+      ledger_balance_pln: options.ledgerBalance ?? -300000,
       planned_principal_pln: hasInstallment ? 90000 : 0,
       planned_interest_pln: hasInstallment ? 9000 : 0,
       planned_fees_pln: hasInstallment ? 1000 : 0,
@@ -175,8 +176,8 @@ export async function loanFixtures(
           name: "Konto zadłużenia",
           currency: "PLN",
           is_budget_account: false,
-          balance_source: -300000,
-          balance_pln: -300000,
+          balance_source: options.ledgerBalance ?? -300000,
+          balance_pln: options.ledgerBalance ?? -300000,
         },
       ],
     }),

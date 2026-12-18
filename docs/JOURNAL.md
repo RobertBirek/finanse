@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-18 — P12 · Centrum kontroli zadłużenia
+
+Po P11 z 1383db6 dodano zestawienie do strony kredytów. Korzysta z istniejących
+odczytów. Salda kart pozostają oddzielone od rat umów i Allegro Pay.
+[Reguły, ograniczenia i odbiór](audits/2026-12-18-debt-overview.md).
+
 ## 2026-12-17 — P11 · Przesunięte i dzielone spłaty
 
 Po wydaniu P10 z 6516f4d rozszerzono propozycje o dni wolne, wpłaty częściowe
