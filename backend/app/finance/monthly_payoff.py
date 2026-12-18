@@ -38,6 +38,7 @@ Choice = Literal["baseline", "avalanche", "snowball"]
 
 
 class MonthlyPlan(BaseModel):
+    preview_key: str | None = None
     issue: Literal["month", "incomplete", "excluded", "reserve", "shortfall"] | None = None
     through: date | None = None
     limiting_day: date | None = None

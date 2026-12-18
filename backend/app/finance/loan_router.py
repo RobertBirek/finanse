@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.finance import loan_documents, loans
+from app.finance import loan_documents, loans, payoff_progress
 from app.finance.cashflow import get_cashflow_forecast, get_planning_forecast
 from app.finance.dates import _local_today
 from app.finance.imports.queries import card_statement_plans
@@ -27,7 +27,7 @@ from app.finance.loan_schemas import (
     LoanUpdate,
 )
 from app.finance.loan_terms import Terms, agreement_terms, schedule_terms
-from app.finance.monthly_payoff import MonthlyPlan, MonthlyRequest, monthly_plan
+from app.finance.monthly_payoff import MonthlyPlan, MonthlyRequest
 from app.finance.overpayment import Assumptions, Comparison, compare
 from app.finance.overpayment_liquidity import (
     LiquidityComparison,
@@ -311,14 +311,70 @@ async def preview_monthly_plan(
     response.headers["Cache-Control"] = "no-store"
     today = _local_today()
     forecast = await get_planning_forecast(db, current_user.id, today=today)
-    if data.preparation is not None:
-        details = await loans.planning_details(db, current_user.id, today)
-        if not prepare(current_user.id, details, forecast, today).matches(data):
-            raise HTTPException(409, "Dane planu uległy zmianie. Przygotuj go ponownie.")
     try:
-        return monthly_plan(data, forecast, today)
+        result, _ = await payoff_progress.preview(db, current_user.id, data, today, forecast)
+        return result
+    except payoff_progress.PlanConflict as error:
+        raise HTTPException(409, str(error)) from error
     except ValueError as error:
         raise HTTPException(422, "Sprawdź zakres dat, kwoty i oprocentowanie.") from error
+
+
+@router.get("/strategies/tracking")
+async def read_progress(
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[payoff_progress.Progress]:
+    response.headers["Cache-Control"] = "no-store"
+    return await payoff_progress.history(db, current_user.id, _local_today())
+
+
+@router.post("/strategies/tracking")
+async def save_progress(
+    data: payoff_progress.SaveRequest,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> uuid.UUID:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await payoff_progress.save(db, current_user.id, data, _local_today())
+    except payoff_progress.PlanConflict as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, "Sprawdź dane planu.") from error
+
+
+@router.put("/strategies/tracking/{plan_id}/targets/{target_id}", status_code=204)
+async def confirm_progress(
+    plan_id: uuid.UUID,
+    target_id: uuid.UUID,
+    data: payoff_progress.Confirmation,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    try:
+        await payoff_progress.change(db, current_user.id, plan_id, data, _local_today(), target_id)
+    except payoff_progress.PlanConflict as error:
+        raise HTTPException(409, str(error)) from error
+    except LookupError as error:
+        raise HTTPException(404, "Nie znaleziono celu.") from error
+
+
+@router.post("/strategies/tracking/{plan_id}/archive", status_code=204)
+async def archive_progress(
+    plan_id: uuid.UUID,
+    data: payoff_progress.PlanVersion,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    try:
+        await payoff_progress.change(db, current_user.id, plan_id, data, _local_today())
+    except payoff_progress.PlanConflict as error:
+        raise HTTPException(409, str(error)) from error
+    except LookupError as error:
+        raise HTTPException(404, "Nie znaleziono planu.") from error
 
 
 @router.post("/strategies/liquidity")

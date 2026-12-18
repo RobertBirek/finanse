@@ -786,3 +786,51 @@ class LoanDocumentLink(Base):
     reference_key: Mapped[str | None] = mapped_column(String(64))
     # Zero is the original agreement. Null is an annex without a reliable number.
     ordinal: Mapped[int | None] = mapped_column()
+
+
+class PayoffPlan(Base):
+    __tablename__ = "payoff_plans"
+    __table_args__ = (
+        UniqueConstraint("id", "user_id", name="uq_payoff_plan_owner"),
+        UniqueConstraint("user_id", "request_id", name="uq_payoff_plan_request"),
+        Index(
+            "uq_payoff_active_owner", "user_id", unique=True, postgresql_where=text("archived_on IS NULL")
+        ),
+        CheckConstraint("strategy IN ('avalanche','snowball')", name="ck_payoff_strategy"),
+        CheckConstraint("version > 0", name="ck_payoff_version"),
+    )
+    user_id: Mapped[uuid.UUID]
+    request_id: Mapped[uuid.UUID]
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    strategy: Mapped[str] = mapped_column(String(16))
+    start_month: Mapped[date]
+    archived_on: Mapped[date | None]
+    version: Mapped[int] = mapped_column(default=1)
+
+
+class PayoffTarget(Base):
+    __tablename__ = "payoff_targets"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["plan_id", "user_id"], ["payoff_plans.id", "payoff_plans.user_id"], ondelete="RESTRICT"
+        ),
+        ForeignKeyConstraint(
+            ["revision_id", "user_id", "loan_id"],
+            [
+                "loan_schedule_revisions.id",
+                "loan_schedule_revisions.user_id",
+                "loan_schedule_revisions.loan_id",
+            ],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("plan_id", "month", "loan_id", name="uq_payoff_month_loan"),
+        CheckConstraint("principal > 0 AND fee >= 0 AND confirmed >= 0", name="ck_payoff_amounts"),
+    )
+    user_id: Mapped[uuid.UUID]
+    plan_id: Mapped[uuid.UUID]
+    loan_id: Mapped[uuid.UUID]
+    revision_id: Mapped[uuid.UUID]
+    month: Mapped[date]
+    principal: Mapped[int] = mapped_column(BigInteger)
+    fee: Mapped[int] = mapped_column(BigInteger)
+    confirmed: Mapped[int] = mapped_column(BigInteger, default=0)

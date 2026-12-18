@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-18 — P15 · Monitorowanie nadpłat
+
+Na bazie P14 z 9cf80ce dodano zapis celów z przygotowanego planu.
+Postęp dotyczy kwot kapitału potwierdzonych przez użytkownika.
+[Reguły, migracja i odbiór](audits/2026-12-18-payoff-progress.md).
+
 ## 2026-12-18 — P14 · Przygotowanie planu spłaty
 
 Rozszerzono P13 z 7fbce67 o odczyt aktywnych harmonogramów i weryfikację
