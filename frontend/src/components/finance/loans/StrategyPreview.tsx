@@ -1,3 +1,5 @@
+import { PayoffProgress, SavePlan } from "./PayoffProgress";
+import type { PlanSave } from "../../../api/payoffProgress";
 import { isAxiosError } from "axios";
 import { PreparationReview } from "./PreparationReview";
 import { TermFields } from "./TermFields";
@@ -65,6 +67,7 @@ function preparedSources(draft: Preparation) {
 }
 
 export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
+  const [tracking, setTracking] = useState(false);
   const [draft, setDraft] = useState<Preparation | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [expired, setExpired] = useState(false);
@@ -102,52 +105,60 @@ export function StrategyPreview({ loans }: { loans: LoanDetail[] }) {
     }
   }
   return (
-    <details className="card mt-4">
-      <summary className="cursor-pointer font-semibold">
-        Porównaj strategie spłaty
-      </summary>
-      <p className="my-3 text-sm">
-        Lawina kieruje nadwyżkę na najwyższe oprocentowanie, a śnieżna kula na
-        najmniejszy pozostały kapitał. Porównaj je ze spłatą bez nadpłat.
-      </p>
-      <button
-        type="button"
-        className="btn-primary"
-        disabled={preparing}
-        onClick={prepare}
-      >
-        {preparing ? "Sprawdzanie rat…" : "Przygotuj mój plan spłaty"}
-      </button>
-      {draft && (
-        <button className="btn-secondary ml-2" type="button" onClick={reset}>
-          Wróć do trybu ręcznego
+    <>
+      <details className="card mt-4">
+        <summary className="cursor-pointer font-semibold">
+          Porównaj strategie spłaty
+        </summary>
+        <p className="my-3 text-sm">
+          Lawina kieruje nadwyżkę na najwyższe oprocentowanie, a śnieżna kula na
+          najmniejszy pozostały kapitał. Porównaj je ze spłatą bez nadpłat.
+        </p>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={preparing}
+          onClick={prepare}
+        >
+          {preparing ? "Sprawdzanie rat…" : "Przygotuj mój plan spłaty"}
         </button>
-      )}
-      {!draft && (
-        <p className="my-2 text-sm">
-          Gotowy plan zastąpi wpisy w formularzu. Symulacja nie zapisuje zmian
-          ani nie zleca płatności.
-        </p>
-      )}
-      {draft && !expired && <PreparationReview draft={draft} />}
-      {expired && !preparing && (
-        <p role="alert">
-          Dane planu uległy zmianie lub wymagają odświeżenia. Przygotuj plan
-          ponownie.
-        </p>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {(!draft || automatic) && !expired && (
-        <StrategyForm
-          key={resetKey}
-          loans={loans}
-          draft={draft}
-          reset={reset}
-          onExpired={() => setExpired(true)}
-          preparing={preparing}
-        />
-      )}
-    </details>
+        {draft && (
+          <button className="btn-secondary ml-2" type="button" onClick={reset}>
+            Wróć do trybu ręcznego
+          </button>
+        )}
+        {!draft && (
+          <p className="my-2 text-sm">
+            Gotowy plan zastąpi wpisy w formularzu. Symulacja nie zapisuje zmian
+            ani nie zleca płatności.
+          </p>
+        )}
+        {draft && !expired && <PreparationReview draft={draft} />}
+        {expired && !preparing && (
+          <p role="alert">
+            Dane planu uległy zmianie lub wymagają odświeżenia. Przygotuj plan
+            ponownie.
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {(!draft || automatic) && !expired && (
+          <StrategyForm
+            key={resetKey}
+            loans={loans}
+            draft={draft}
+            reset={reset}
+            onSaved={() => setTracking(true)}
+            onExpired={() => setExpired(true)}
+            preparing={preparing}
+          />
+        )}
+      </details>
+      <PayoffProgress
+        loans={loans}
+        open={tracking}
+        toggle={() => setTracking((value) => !value)}
+      />
+    </>
   );
 }
 
@@ -155,12 +166,14 @@ function StrategyForm({
   loans,
   draft,
   reset,
+  onSaved,
   onExpired,
   preparing,
 }: {
   loans: LoanDetail[];
   draft: Preparation | null;
   reset: () => void;
+  onSaved: () => void;
   onExpired: () => void;
   preparing: boolean;
 }) {
@@ -183,6 +196,7 @@ function StrategyForm({
   const [result, setResult] = useState<{
     plans: Strategies | null;
     monthlyPlan?: MonthlyPlan;
+    save?: PlanSave;
     names: string[];
   } | null>(null);
   const available = draft?.token
@@ -257,18 +271,25 @@ function StrategyForm({
         const expenses = parsePlnToGrosze(read("monthly_expenses"), true);
         if (expenses === null || reserve === null || !read("confirmed"))
           return setError("Sprawdź bufor, wydatki i potwierdzenie.");
-        const monthlyPlan = await previewMonthly(
-          {
-            ...input,
-            reserve,
-            monthly_expenses: expenses,
-            confirmed: true,
-            preparation: draft?.token ?? undefined,
-          },
-          controller.signal,
-        );
-        if (!controller.signal.aborted)
-          setResult({ plans: monthlyPlan.plans, monthlyPlan, names });
+        const scenario = {
+          ...input,
+          reserve,
+          monthly_expenses: expenses,
+          confirmed: true,
+          preparation: draft?.token ?? undefined,
+        };
+        const monthlyPlan = await previewMonthly(scenario, controller.signal);
+        if (!controller.signal.aborted) {
+          const save =
+            draft?.token && monthlyPlan.preview_key
+              ? {
+                  request_id: crypto.randomUUID(),
+                  preview_key: monthlyPlan.preview_key,
+                  scenario,
+                }
+              : undefined;
+          setResult({ plans: monthlyPlan.plans, monthlyPlan, names, save });
+        }
       } else {
         const plans = await previewStrategies(
           { ...input, ...(reserve === null ? {} : { reserve }) },
@@ -544,6 +565,13 @@ function StrategyForm({
       <div aria-live="polite">
         {!stale && result?.monthlyPlan && (
           <MonthlyResults plan={result.monthlyPlan} names={result.names} />
+        )}
+        {!stale && result?.save && (
+          <SavePlan
+            key={result.save.request_id}
+            input={result.save}
+            onSaved={onSaved}
+          />
         )}
         {!stale && result?.plans && (
           <StrategyResults plans={result.plans} names={result.names} />

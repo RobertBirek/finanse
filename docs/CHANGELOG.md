@@ -2,6 +2,12 @@
 
 Wszystkie istotne zmiany w projekcie.
 
+## [Nie wydano] — 2026-12-18 — Monitorowanie nadpłat
+
+- Na stronie kredytów można zapisać plan z nadpłatami i śledzić cele miesięczne.
+- Dodano potwierdzanie kwot na podstawie danych banku, korekty i archiwizację. Postęp jest oddzielony od księgi.
+- Wymagana migracja bazy do `2a683c1d9e47`.
+
 ## [Nie wydano] — 2026-12-18 — Przygotowanie planu spłaty
 
 - W porównaniu strategii przycisk „Przygotuj mój plan spłaty” sprawdza aktywne umowy i podpowiada warunki z dokumentów.

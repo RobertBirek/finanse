@@ -2,6 +2,12 @@
 
 Backlog zadań ze statusami.
 
+## P15 — Monitorowanie planu spłaty — 2026-12-18
+
+- [x] Zapisywać cele z potwierdzonego planu P14 po ponownej weryfikacji.
+- [x] Oddzielić potwierdzone nadpłaty kapitału od rat i prowizji.
+- [x] Pokazać postęp, korekty i historię zamkniętych planów.
+
 ## P14 — Przygotowanie planu spłaty — 2026-12-18
 
 - [x] Zebrać aktywne kredyty i sprawdzić pokrycie rat w prognozie.

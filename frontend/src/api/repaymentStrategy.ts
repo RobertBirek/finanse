@@ -53,6 +53,7 @@ export async function previewStrategies(
 }
 
 export type MonthlyPlan = {
+  preview_key?: string | null;
   issue: "month" | "incomplete" | "excluded" | "reserve" | "shortfall" | null;
   through: string | null;
   limiting_day: string | null;

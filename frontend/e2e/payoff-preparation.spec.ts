@@ -100,6 +100,7 @@ test("prepare two schedules, require confirmation and reject changed forecast", 
       return route.fulfill({
         json: {
           issue: null,
+          preview_key: "b".repeat(64),
           through: "2027-03-27",
           months: 2,
           limit: 10000,
@@ -112,6 +113,44 @@ test("prepare two schedules, require confirmation and reject changed forecast", 
       });
     }
     return route.fulfill({ status: 409, json: { detail: "stale" } });
+  });
+  let saves = 0;
+  await page.route("**/api/finance/loans/strategies/tracking", (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      expect(body.preview_key).toBe("b".repeat(64));
+      expect(body.scenario.preparation).toBe(token);
+      expect(body.request_id).toBeTruthy();
+      expect(body).not.toHaveProperty("payments");
+      saves++;
+      return route.fulfill({ json: "p" });
+    }
+    return route.fulfill({
+      json: [
+        {
+          id: "p",
+          strategy: "avalanche",
+          archived: false,
+          version: 1,
+          start_month: "2026-12-01",
+          planned: 10000,
+          credited: 0,
+          goals: [
+            {
+              id: "g",
+              loan_id: "loan-0",
+              month: "2027-01-01",
+              principal: 10000,
+              confirmed: 0,
+              fee: 0,
+              status: "future",
+              changed: false,
+              name: "Dom",
+            },
+          ],
+        },
+      ],
+    });
   });
   await page.goto("/finances/loans");
   const panel = page
@@ -142,6 +181,12 @@ test("prepare two schedules, require confirmation and reject changed forecast", 
   await panel.getByText("Porównaj spłaty").click();
   const result = panel.getByRole("region", { name: "Plan nadpłat" });
   await expect(result).toContainText("Dom · nadpłata 100,00");
+  expect(saves).toBe(0);
+  await panel.getByText("Zapisz plan do monitorowania").click();
+  const tracked = page.getByRole("region", { name: "Realizacja planu" });
+  await expect(tracked).toContainText("Zaplanowano");
+  await expect(tracked.getByText("Potwierdź nadpłatę")).toHaveCount(0);
+  expect(saves).toBe(1);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
