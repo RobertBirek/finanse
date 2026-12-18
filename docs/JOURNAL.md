@@ -2,6 +2,12 @@
 
 Techniczny dziennik sesji. Kontekst dla agentów w nowych sesjach.
 
+## 2026-12-18 — P13 · Plan nadpłat z prognozą
+
+Po P12 z 438a70d dodano opcjonalną symulację w widoku kredytów. Korzysta
+z prognozy kont budżetowych i wspólnego modelu rat. Bez zmian schematu.
+[Reguły, ograniczenia i odbiór](audits/2026-12-18-monthly-payoff.md).
+
 ## 2026-12-18 — P12 · Centrum kontroli zadłużenia
 
 Po P11 z 1383db6 dodano zestawienie do strony kredytów. Korzysta z istniejących

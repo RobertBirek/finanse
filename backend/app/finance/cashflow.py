@@ -433,8 +433,14 @@ async def get_cashflow_forecast(
     return await _build_forecast(db, user_id, today=today)
 
 
+async def get_planning_forecast(
+    db: AsyncSession, user_id: uuid.UUID, *, today: date | None = None
+) -> CashflowForecastResponse:
+    return await _build_forecast(db, user_id, today=today, horizon_days=max(COMPARISON_WINDOWS))
+
+
 async def get_cashflow_comparison(db: AsyncSession, user_id: uuid.UUID) -> list[CashflowWindow]:
-    forecast = await _build_forecast(db, user_id, horizon_days=max(COMPARISON_WINDOWS))
+    forecast = await get_planning_forecast(db, user_id)
     return compare_windows(forecast)
 
 

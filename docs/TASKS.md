@@ -2,6 +2,12 @@
 
 Backlog zadań ze statusami.
 
+## P13 — Plan nadpłat z prognozą — 2026-12-18
+
+- [x] Wyznaczyć limit z dziennych sald i budżetu po wymaganych ratach.
+- [x] Porównać koszty, wskazać kolejność i pokazać prowizje za nadpłaty.
+- [x] Wstrzymać rekomendację przy brakach danych lub niedoborze środków.
+
 ## P12 — Centrum kontroli zadłużenia — 2026-12-18
 
 - [x] Rozdzielić pozostałe raty, zaległości, dług kart i rachunki bez planu.
