@@ -2,6 +2,12 @@
 
 Backlog zadań ze statusami.
 
+## P14 — Przygotowanie planu spłaty — 2026-12-18
+
+- [x] Zebrać aktywne kredyty i sprawdzić pokrycie rat w prognozie.
+- [x] Uzupełnić kapitał, liczbę rat i dostępne warunki z dokumentów.
+- [x] Pokazać rozbieżności i ponownie zweryfikować dane przed obliczeniem.
+
 ## P13 — Plan nadpłat z prognozą — 2026-12-18
 
 - [x] Wyznaczyć limit z dziennych sald i budżetu po wymaganych ratach.

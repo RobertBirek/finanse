@@ -34,6 +34,7 @@ from app.finance.overpayment_liquidity import (
     LiquidityRequest,
     assess_liquidity,
 )
+from app.finance.payoff_preparation import Preparation, prepare
 from app.finance.repayment_strategy import Portfolio, Strategies, compare_strategies
 from app.finance.strategy_liquidity import FundedStrategies, FundingRequest, funding_check
 from app.identity.models import User
@@ -287,6 +288,19 @@ async def read_schedule_terms(
     return await schedule_terms(db, current_user.id, loan_id, revision_id)
 
 
+@router.get("/strategies/prepare")
+async def prepare_monthly_plan(
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Preparation:
+    response.headers["Cache-Control"] = "no-store"
+    today = _local_today()
+    details = await loans.planning_details(db, current_user.id, today)
+    forecast = await get_planning_forecast(db, current_user.id, today=today)
+    return prepare(current_user.id, details, forecast, today)
+
+
 @router.post("/strategies/monthly")
 async def preview_monthly_plan(
     data: MonthlyRequest,
@@ -297,6 +311,10 @@ async def preview_monthly_plan(
     response.headers["Cache-Control"] = "no-store"
     today = _local_today()
     forecast = await get_planning_forecast(db, current_user.id, today=today)
+    if data.preparation is not None:
+        details = await loans.planning_details(db, current_user.id, today)
+        if not prepare(current_user.id, details, forecast, today).matches(data):
+            raise HTTPException(409, "Dane planu uległy zmianie. Przygotuj go ponownie.")
     try:
         return monthly_plan(data, forecast, today)
     except ValueError as error:

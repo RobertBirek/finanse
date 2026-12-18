@@ -72,6 +72,7 @@ export async function previewMonthly(
     reserve: number;
     monthly_expenses: number;
     confirmed: boolean;
+    preparation?: string;
   },
   signal: AbortSignal,
 ) {
@@ -79,5 +80,35 @@ export async function previewMonthly(
     await api.post<MonthlyPlan>("/finance/loans/strategies/monthly", input, {
       signal,
     })
+  ).data;
+}
+
+export type Preparation = {
+  today: string;
+  through: string;
+  token: string | null;
+  issue: "incomplete" | "excluded" | "review" | "few" | "many" | null;
+  loans: {
+    id: string;
+    name: string;
+    revision: string | null;
+    option: import("./loans").OverpaymentOption | null;
+    checked: number;
+    issue:
+      | "schedule"
+      | "partial"
+      | "advance"
+      | "unpaid"
+      | "forecast"
+      | "duplicate"
+      | "account"
+      | "settled"
+      | null;
+  }[];
+};
+
+export async function preparePlan(signal: AbortSignal) {
+  return (
+    await api.get<Preparation>("/finance/loans/strategies/prepare", { signal })
   ).data;
 }

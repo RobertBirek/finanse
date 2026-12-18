@@ -1,6 +1,7 @@
 """Loan schedule plans and explicit links to immutable existing transfers."""
 
 import uuid
+from datetime import date
 
 from sqlalchemy import ARRAY, UUID, any_, case, false, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -383,7 +384,22 @@ async def _installment_paid(db: AsyncSession, installment_id: uuid.UUID) -> int:
     return int(value or 0)
 
 
-async def _detail(db: AsyncSession, loan: LoanAgreement) -> LoanDetailResponse:
+async def planning_details(
+    db: AsyncSession, owner: uuid.UUID, today: date
+) -> list[LoanDetailResponse]:
+    active = (
+        await db.scalars(
+            select(LoanAgreement)
+            .where(LoanAgreement.user_id == owner, LoanAgreement.is_active.is_(True))
+            .order_by(LoanAgreement.id)
+        )
+    ).all()
+    return [await _detail(db, loan, planning_day=today) for loan in active]
+
+
+async def _detail(
+    db: AsyncSession, loan: LoanAgreement, *, planning_day: date | None = None
+) -> LoanDetailResponse:
     installments = list(
         (
             await db.execute(
@@ -496,7 +512,13 @@ async def _detail(db: AsyncSession, loan: LoanAgreement) -> LoanDetailResponse:
         paid_pln=paid,
         remaining_pln=total - paid,
         installments=responses,
-        overpayment_options=schedule_options(loan, responses, source_rows, _local_today()),
+        overpayment_options=schedule_options(
+            loan,
+            responses,
+            source_rows,
+            planning_day or _local_today(),
+            include_paid_month=planning_day is not None,
+        ),
         active_schedule_revision_id=loan.active_schedule_revision_id,
     )
 
